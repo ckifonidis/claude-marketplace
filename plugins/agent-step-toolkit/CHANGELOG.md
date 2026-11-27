@@ -12,6 +12,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). The library uses
 **major** = breaking public-API change (exports/signatures in `index.ts` / `types.ts`, or the
 `buildAgentStepTool` options), **minor** = additive, **patch** = internal-only.
 
+## [5.0.0] — 2026-11-27
+
+Major: **required tool calling is the default.** A config that sets no `tool.toolChoice` now runs
+in required mode — the model must call the tool before anything is said — where it ran in auto mode
+before. Nothing is removed or renamed and neither mode's behaviour changes; only the meaning of an
+UNSET `toolChoice` does. The bootstrap scaffold ships the agent node the mode needs.
+Migration: [migrations/4.3.0-to-5.0.0.md](migrations/4.3.0-to-5.0.0.md).
+
+### Breaking
+- **`AgentStepConfig.tool.toolChoice` defaults to `"required"`** (was `"auto"`). A host that never
+  set it and runs the auto-mode graph (`createReactAgent`, or any node that lets the model answer
+  in plain text) must now either set `toolChoice: "auto"` — one line, behaviour exactly as in
+  4.3.0 — or adopt the required-mode agent node. Left as it is, such a host builds a required-mode
+  tool (the `respond_to_caller` control, the required `turn` field, continuation enforced across
+  calls, the required-mode protocol fragment) behind a model that is not forced to call it.
+- Why: in auto mode a caller turn the model answers without a call never reaches the engine, so
+  none of its bounds can count it (live incident 2026-11-16, 26 such turns in a row). Required mode
+  closes that path structurally; it should not be the thing a host has to discover.
+
+### Added
+- `DEFAULT_TOOL_CHOICE` (`"required"`) and `toolChoiceOf(tool)` (`tool-choice.ts`, exported from
+  `index.ts`) — the one resolver of a config's mode. Activation, `composeProtocolPrompt` and
+  `modelToolOptions` all read it, so they cannot disagree about an unset value.
+- `reply.test.ts` +1: an unset `toolChoice` binds `tool_choice: "required"`, injects the speech
+  control and narrows the per-turn surface. Library suite: 378 tests. Every suite that was written
+  for auto mode now says so (`toolChoice: "auto"`); no assertion moved.
+
+### Changed — the bootstrap scaffold
+- `templates/project/agent.ts.template` is a hand-rolled `StateGraph` (`agent` ↔ `tools`) in place
+  of `createReactAgent`. Its agent node is the required-mode node — deliver a completed reply,
+  speak a result that awaits the caller with calls switched off, otherwise make exactly one tool
+  call — and reads the mode from the tools, so before the first tool exists, and for a tool built
+  with `toolChoice: "auto"`, it is the plain ReAct step. The `pendingHandoff` channel annotation
+  moves from the `postModelHook` into the node. The graph now wires `input: AgentInputSchema`
+  (invoke-boundary validation), which the previous scaffold could not.
+- `templates/config.ts.template` documents the default and the `"auto"` opt-out.
+
 ## [4.3.0] — 2026-11-27
 
 Minor: **two bounds for loops that had none.**

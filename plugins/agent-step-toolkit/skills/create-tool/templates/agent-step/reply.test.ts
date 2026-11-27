@@ -133,6 +133,16 @@ test("auto-mode hosts retain their existing batch schema", () => {
   assert.equal(modelToolsForTurn([tool], [new HumanMessage("hello")])[0], tool);
 });
 
+test("a config that sets no toolChoice runs in required mode", () => {
+  const { toolChoice: _unset, ...bare } = opts.config.tool;
+  const config = { ...opts.config, tool: bare as { name: string; description: string; toolChoice?: "auto" | "required" } };
+  assert.equal(modelToolOptions(config).tool_choice, "required");
+  assert.equal(modelToolOptions({ tool: { ...bare, toolChoice: "auto" } }).tool_choice, "auto");
+  const tool = buildAgentStepTool({ ...opts, config } as never);
+  assert.match(JSON.stringify(tool.schema), /respond_to_caller/, "the speech control is injected");
+  assert.notEqual(modelToolsForTurn([tool], [new HumanMessage("hello")])[0], tool, "the surface is narrowed per turn");
+});
+
 test("speaking while a gate is pending preserves its exact params, provenance and counters", async () => {
   const proposal = await runSteps(opts as never, [{action:"change",params:{}}], seed() as never);
   const state = {...seed(), ...(proposal.committed as Record<string, unknown>), errorCount: 2, spentLadders: { bounce: 1, escalation: 1 }};

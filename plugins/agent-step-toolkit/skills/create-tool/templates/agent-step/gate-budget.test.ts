@@ -56,7 +56,7 @@ function makeOpts(
   handoff = true,
 ): BuildAgentStepToolOptions<S, ActionName, never, typeof selectors> {
   const config = defineConfig<ActionName, never>({
-    tool: { name: "budget_test_tool", description: "gate budget test tool" },
+    tool: { name: "budget_test_tool", description: "gate budget test tool", toolChoice: "auto" as const },
     actions: {
       read_back_value: {
         description: "a value the caller confirms after a read-back",

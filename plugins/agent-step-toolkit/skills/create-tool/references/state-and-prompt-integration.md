@@ -92,7 +92,7 @@ export const AgentInputSchema = AgentStateSchema.omit({
 
 Re-attach `messages` after `.partial()` — do **not** leave it partial. `.partial()` wraps every field in an optional and strips the messages-channel metadata LangGraph Studio keys off to render the chat input box; without the re-attach Studio falls back to the raw-state editor ("pass new messages as state"). The caller-supplied fields stay optional, while `messages` keeps its native typed-and-required messages shape (`MessagesZodState` is already imported for `AgentStateSchema`).
 
-When you add a per-tool slot that is **executor-written (not caller input)**, add its key to this `.omit({...})` so it can't be injected at the invoke boundary. `AgentInputSchema` is consumed by a hand-built `new StateGraph({ state: AgentStateSchema, input: AgentInputSchema })`; the `createReactAgent` scaffold takes no separate `input` schema, so it ships exported-but-unwired until the project graduates to a hand-built graph.
+When you add a per-tool slot that is **executor-written (not caller input)**, add its key to this `.omit({...})` so it can't be injected at the invoke boundary. `AgentInputSchema` is consumed by the scaffold graph — `new StateGraph({ state: AgentStateSchema, input: AgentInputSchema })` in `src/agent.ts` (5.0.0) — which validates an invoke at the boundary. A project still on `createReactAgent` has it exported but unwired.
 </state_ts>
 
 <tools_index_ts>

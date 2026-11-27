@@ -77,7 +77,7 @@ const BAD_OTHER = { action: "other_capture", params: { value: "12" } };
 
 function makeOpts(): BuildAgentStepToolOptions<S, ActionName, never, typeof selectors> {
   const config = defineConfig<ActionName, never>({
-    tool: { name: "escalation_tool", description: "escalation tool" },
+    tool: { name: "escalation_tool", description: "escalation tool", toolChoice: "auto" as const },
     actions: {
       capture_value: {
         description: "receives a dictated value",

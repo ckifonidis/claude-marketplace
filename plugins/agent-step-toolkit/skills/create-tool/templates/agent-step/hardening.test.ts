@@ -87,7 +87,7 @@ function makeOpts(mock: { terminalIssuesOtp?: boolean } = {}): {
 } {
   const calls: Calls = { read: 0, mutate: 0, mutateSole: 0, terminal: 0, gated: 0 };
   const config = defineConfig<ActionName, string>({
-    tool: { name: "hardening_tool", description: "hardening test tool" },
+    tool: { name: "hardening_tool", description: "hardening test tool", toolChoice: "auto" as const },
     actions: {
       read_thing: {
         description: "read something",

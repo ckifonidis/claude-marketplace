@@ -9,7 +9,7 @@ Since 3.0.0 the authoring model is **declarative**: every executor outcome is a 
 
 Since 4.0.0 **every sentence has one owner, and the wire says which** (see the `registers` section): engine text is a model-facing `instruction` the engine owns outright — there is no wording override; caller-audible text is rendered by the host from state and rides `summary` / `read_back` / `ask_text`. Params declare what they are through the capture builders' field kinds, standing asks sit on the verdict row that asks, and bounded patience is universal — nothing is declared per action; its numbers are deployment-level tolerances with measured defaults and `AGENT_STEP_*` environment overrides (the `caller_digit_capture`, `standing_asks` and `escalation` sections).
 
-Since 4.1.0 a tool can run under **required tool calling** (`tool.toolChoice: "required"`): the model must call the tool before anything is said — it cannot answer a caller turn with free text in place of a call — speech has a library control (`respond_to_caller`), each call classifies the caller's turn, and a result's `continuation` decides what comes next (the `required_mode` section). Since 4.2.0 a result that awaits the caller is answered by ONE more model invocation with calls switched off, whose text streams to the channel: one tool call per caller turn, then the spoken answer. The same releases let a verdict row declare what happens next independently of `ok` (`continuation`, `presentation`) or go straight on to open another action's consent (`proposes`, 4.2.0), let a gate leave judged params out of the consent match (`consentExempt`, 4.2.0), let a capture name a row that explains a failed validation (`invalidParamsVerdict`), and let `note_refusal` speak its decline in the same call. Auto mode stays the default and needs none of it. What the library is known to get wrong is listed in `<known_issues>`.
+A tool runs under **required tool calling** (`tool.toolChoice: "required"` — added in 4.1.0, the DEFAULT since 5.0.0; a host opts out with `toolChoice: "auto"`): the model must call the tool before anything is said — it cannot answer a caller turn with free text in place of a call — speech has a library control (`respond_to_caller`), each call classifies the caller's turn, and a result's `continuation` decides what comes next (the `required_mode` section). Since 4.2.0 a result that awaits the caller is answered by ONE more model invocation with calls switched off, whose text streams to the channel: one tool call per caller turn, then the spoken answer. The same releases let a verdict row declare what happens next independently of `ok` (`continuation`, `presentation`) or go straight on to open another action's consent (`proposes`, 4.2.0), let a gate leave judged params out of the consent match (`consentExempt`, 4.2.0), let a capture name a row that explains a failed validation (`invalidParamsVerdict`), and let `note_refusal` speak its decline in the same call. Auto mode stays the default and needs none of it. What the library is known to get wrong is listed in `<known_issues>`.
 </overview>
 
 <runner_signature>
@@ -54,9 +54,9 @@ interface AgentStepConfig<ActionName extends string, PrereqName extends string, 
     name: string;
     description: string;
     toolChoice?: "auto" | "required";
-                                   // (4.1.0) the tool-calling mode. Default "auto": the model answers
-                                   // with text or calls the tool. "required": the model must call
-                                   // this tool before anything is said. See <required_mode>.
+                                   // (4.1.0) the tool-calling mode. Default "required" (5.0.0): the
+                                   // model must call this tool before anything is said. "auto": the
+                                   // model answers with text or calls the tool. See <required_mode>.
   };
   actions: Record<ActionName, ActionDef<PrereqName, T>>;
   invalidations?: Record<string, string[]>;
@@ -70,7 +70,7 @@ interface AgentStepConfig<ActionName extends string, PrereqName extends string, 
 
 `tool.description` is the lead paragraph — ONE semantic sentence; the library appends a per-action bullet list automatically, and the mechanics (batching, result shape, gate handshake) are engine-composed elsewhere (see `<composed_surface>`).
 
-`tool.toolChoice` (4.1.0) selects the tool-calling mode, default `"auto"`. `"required"` is not a one-line switch: it adds the `respond_to_caller` speech control and the `turn` classification to the tool, switches the protocol fragment, and needs a hand-rolled agent node plus three assumptions about the host (OpenAI-format tool definitions, this tool as the only tool bound to the model, the exact tool object `buildAgentStepTool` returned). See `<required_mode>` before setting it.
+`tool.toolChoice` (4.1.0) selects the tool-calling mode, default `"required"` since 5.0.0 (`DEFAULT_TOOL_CHOICE`; `toolChoiceOf(tool)` resolves it). Required mode is more than a flag: it adds the `respond_to_caller` speech control and the `turn` classification to the tool, switches the protocol fragment, and needs a hand-rolled agent node plus three assumptions about the host (OpenAI-format tool definitions, this tool as the only tool bound to the model, the exact tool object `buildAgentStepTool` returned). The bootstrap scaffold's `src/agent.ts` is that node. A host on the `createReactAgent` graph must set `toolChoice: "auto"` or adopt the node — see `<required_mode>`.
 
 The third type param `T` is the host state — it types each row's static `stateUpdate` (`VerdictDef<T>`), so a typo'd slot fails compilation instead of silently dropping at the patch merger.
 
@@ -938,8 +938,8 @@ variable the ENGINE reads — no host wiring, no build option, nothing per actio
 <required_mode>
 ## Required tool calling (`tool.toolChoice: "required"`) — 4.1.0, the spoken answer 4.2.0
 
-By default (`"auto"`) the model either calls the tool or answers the caller with text. Under
-`"required"` **the model must call the agent-step tool before anything is said**: it can never answer
+Under `"auto"` the model either calls the tool or answers the caller with text. Under
+`"required"` — the default since 5.0.0 — **the model must call the agent-step tool before anything is said**: it can never answer
 a caller turn with free text in place of a call, and every invocation that may call the tool makes
 exactly one call.
 
@@ -956,9 +956,11 @@ exactly one call.
   composes the required-mode protocol in place of the tool-turn / speaking-turn one.
 
 The point of the mode is that the engine sees — and can validate, count and bound — every caller
-turn, including the ones that only speak. It is opt-in per tool and is NOT a one-line switch: it needs
-the host wiring below, and the bootstrap scaffold (`createReactAgent`) cannot run it. Auto mode is
-unchanged and remains the default.
+turn, including the ones that only speak. Since 5.0.0 it is the DEFAULT: a config that sets no
+`toolChoice` runs in it. It needs the host wiring below — the bootstrap scaffold's `src/agent.ts`
+ships it — and a `createReactAgent` graph cannot run it. Auto mode itself is unchanged and is one
+line away (`toolChoice: "auto"`); a host that stays on it has no engine bound on caller turns
+answered without a call, and wires `countToolFreeReply` for that (`<escalation>`).
 
 What the caller hears reaches the channel one of two ways, and the two carry different guarantees:
 
@@ -1197,8 +1199,10 @@ the sentence in `compile/protocol.ts`). Do not reword it in a host prompt either
 
 ### Host wiring
 
-The graph needs no speech node. The agent node makes a three-way decision the `createReactAgent`
-scaffold cannot, so required mode replaces `src/agent.ts` with a hand-rolled graph:
+The graph needs no speech node. The agent node makes a three-way decision `createReactAgent`
+cannot, so required mode runs on a hand-rolled graph. The bootstrap scaffold's `src/agent.ts`
+(5.0.0) is this graph, reading the mode from the tools so it also serves an auto-mode tool; the
+minimal form:
 
 ```ts
 import { MemorySaver, StateGraph, START, END } from "@langchain/langgraph";
@@ -1274,7 +1278,7 @@ export function createAgent() {
 | `spokenMessage(response)` | (4.2.0) The model's spoken answer as the node's message — the response, unchanged. Throws when it carries a tool call or no string text. It does NOT render placeholders or compare the text with the result. |
 | `countToolFreeReply(state, reply, { max })` | (4.3.0, AUTO mode) Counts consecutive caller turns the model answered with no tool call; returns `{ exhausted, patch }`. Past `max` the patch requests the escalation handoff — see `<escalation>`. |
 | `modelToolsForTurn(tools, messages)` | The tool surface for ONE tool-call invocation (see above). Call it on every such invocation with the full message list. An auto-mode tool is returned unchanged. |
-| `modelToolOptions(config)` | The bind options: `tool_choice` from `config.tool.toolChoice` (default `"auto"`) and, in BOTH modes, `parallel_tool_calls: false` — sibling calls would each read the same state snapshot, and a pending confirmation could execute twice. |
+| `modelToolOptions(config)` | The bind options: `tool_choice` from `config.tool.toolChoice` (default `"required"`) and, in BOTH modes, `parallel_tool_calls: false` — sibling calls would each read the same state snapshot, and a pending confirmation could execute twice. |
 | `toolOnlyMessage(response)` | The response reduced to its tool call (ids, usage metadata kept). Throws when it is not exactly one valid tool call; the host owns the retry policy. |
 | `renderReplyText(text, messages)` | What a `respond_to_caller` text becomes once spoken — the pure seam the control and a prompt-input harness share. Throws the engine instruction a refused reply would carry. |
 
@@ -1845,7 +1849,7 @@ STANDALONE request for something else is not an aside: that is an `off_topic` ha
 
 Exports: `HANDOFF_ACTION` (`"request_handoff"`), `HANDOFF_NODE` (`"resolve_handoff"` — a node can't be named `handoff`, the state channel claims it), `HANDOFF_ACTION_DESCRIPTION`, `AUTO_HANDOFF_CONTEXT` (`"auto_handoff"`), `HANDBACK_SIGNALS` (reason → `handoff_type` signal; identity over `off_topic` / `completed` / `abandon`), `handoffParamsSchema`, `handoffRequested(state)` (edge predicate), `createHandoffNode(spec)`, and types `HandoffSpec`, `HandoffOffTopicSpec`, `HandoffDelegateTarget`.
 
-Wire a conditional edge after the tool node — `createReactAgent` cannot express it, so the graph is hand-rolled: `addConditionalEdges("tools", s => handoffRequested(s) ? HANDOFF_NODE : "agent")`, `addNode(HANDOFF_NODE, createHandoffNode(spec))`, `addEdge(HANDOFF_NODE, END)`. The node emits a `handoff` custom event FIRST (streaming clients abort TTS / reroute before any content), resolves the response (the host-rendered closing — or silence for `off_topic` —, or a delegate run over the Platform API with live `delegated_token` pass-through and a fallback to `delegateFailureMessage(state)` on failure), emits `handoff_complete`, calls the host's `onHandback` observer when one is configured (3.1.0 — not awaited, contained), and returns `{ handoff: null, ...clears, messages: [AIMessage] }` (the clears are empty unless a task-ending handback resolved — see above) — the model never paraphrases the result.
+Wire a conditional edge after the tool node, in place of the scaffold's plain `tools → agent` edge: `addConditionalEdges("tools", s => handoffRequested(s) ? HANDOFF_NODE : "agent")`, `addNode(HANDOFF_NODE, createHandoffNode(spec))`, `addEdge(HANDOFF_NODE, END)`. The node emits a `handoff` custom event FIRST (streaming clients abort TTS / reroute before any content), resolves the response (the host-rendered closing — or silence for `off_topic` —, or a delegate run over the Platform API with live `delegated_token` pass-through and a fallback to `delegateFailureMessage(state)` on failure), emits `handoff_complete`, calls the host's `onHandback` observer when one is configured (3.1.0 — not awaited, contained), and returns `{ handoff: null, ...clears, messages: [AIMessage] }` (the clears are empty unless a task-ending handback resolved — see above) — the model never paraphrases the result.
 
 **Final-message kwargs** (the channel contract): every non-delegate resolution is a handback — `is_handoff: true`, `handoff_type` = the effective reason's signal (`off_topic` / `completed` / `abandon`, after any `resolveHandoffType`), `handoff_reason` = `context`, `handoff_metadata: { ...host fields from resolveHandoffMetadata, service_type, success_message }` — host fields first, library keys last and unclobberable. Spoken content: EMPTY for a terminate-mode `off_topic` (a silent re-route — the destination agent owns the reply), `delegateFailureMessage(state)` after a failed delegate run, or the host-rendered closing (`resolveClosingMessage`) for `completed` / `abandon` (the middleware delivers it and flips routing for the NEXT request). For engine-decided endings `handoff_reason` is a structural code (`auto_handoff`, `agent-step:escalated[:<action>]`, `agent-step:malicious`), not prose. Delegate success → NOT a handoff (conversation kept) — informational `{ delegated_to }` only. Streaming clients must request `stream_mode: ["messages-tuple", "custom"]` — the node-built final message never appears in the token stream; `handoff_complete` carries its text. Full wire details + the middleware checklist: `streaming-and-channel-contract.md`.
 </handoff>

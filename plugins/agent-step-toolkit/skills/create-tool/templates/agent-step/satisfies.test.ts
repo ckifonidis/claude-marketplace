@@ -122,7 +122,7 @@ function makeOpts(mutate: (actions: Record<string, ActionDef<never, S>>) => void
   mutate(actions);
   const opts = {
     config: defineConfig<string, never>({
-      tool: { name: "satisfies_test_tool", description: "satisfies test tool" },
+      tool: { name: "satisfies_test_tool", description: "satisfies test tool", toolChoice: "auto" as const },
       actions,
     }),
     stateSchema,

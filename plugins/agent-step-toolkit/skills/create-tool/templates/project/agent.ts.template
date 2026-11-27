@@ -1,33 +1,64 @@
 // FILE: src/agent.ts
 //
-// Build the LangGraph ReAct agent with Azure OpenAI + MemorySaver checkpointer.
-// Tools registered via src/tools/index.ts.
+// The LangGraph agent: Azure OpenAI + MemorySaver checkpointer, tools
+// registered via src/tools/index.ts, on a hand-rolled graph.
 //
-// The post-model hook below implements the CHANNEL HANDOFF wire contract for
-// the channel middleware fronting the agent (see
+// TOOL-CALLING MODE. An agent-step tool runs under REQUIRED tool calling by
+// default (agent-step >= 5.0.0; `config.tool.toolChoice`): the model must call
+// the tool before anything is said, so every caller turn reaches the engine
+// and every bound the engine owns can count it. That mode needs the three-way
+// agent node below — `createReactAgent` cannot express it:
+//
+//   1. a reply the speech control (`respond_to_caller`) already carries is
+//      delivered with NO model call;
+//   2. a tool result that awaits the caller is answered by an invocation with
+//      calls switched off, whose text streams (the spoken answer);
+//   3. otherwise the model makes exactly one tool call, on the surface the
+//      latest result allows.
+//
+// The mode is read from the tools (as the prompt-input harness reads it), so
+// this file stays tool-agnostic: before the first tool exists, or for a tool
+// that opts out with `toolChoice: "auto"`, the node is the plain ReAct step —
+// the model answers with text or calls a tool. Required mode assumes ONE
+// agent-step tool and no other tool bound to the model, and the exact tool
+// object `buildAgentStepTool` returned (references/agent-step-api.md
+// <required_mode>).
+//
+// CHANNEL HANDOFF: `annotateHandoffReply` implements the wire contract for the
+// channel middleware fronting the agent (see
 // references/streaming-and-channel-contract.md). It is a no-op until a tool
 // writes the `pendingHandoff` state slot, so it ships with every project.
-//
-// TOOL-CALLING MODE: this scaffold is the AUTO-mode graph — the model answers
-// with text or calls a tool, and `createReactAgent` binds the tools itself.
-// Required tool calling (`config.tool.toolChoice: "required"`, agent-step
-// >= 4.1.0) CANNOT run on this graph: its agent node has to deliver a
-// completed spoken reply without calling the model, answer a result that
-// awaits the caller with calls switched off and the text streaming (4.2.0),
-// bind a per-invocation tool surface, and drop the incidental text of a tool
-// call — none of which `createReactAgent` exposes. Adopting it means replacing
-// this file with the hand-rolled graph in references/agent-step-api.md
-// <required_mode>; setting `toolChoice` alone leaves the model unable to end a
-// turn.
 
-import { MemorySaver } from "@langchain/langgraph";
-import { createReactAgent } from "@langchain/langgraph/prebuilt";
+import { MemorySaver, StateGraph, START, END } from "@langchain/langgraph";
+import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { AzureChatOpenAI } from "@langchain/openai";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import { llmEnv } from "./llm-env.js";
-import { AgentStateSchema, type State } from "./state.js";
+import { AgentInputSchema, AgentStateSchema, type State } from "./state.js";
 import { buildPrompt } from "./prompt.js";
 import { tools } from "./tools/index.js";
+import {
+  completedReply,
+  modelToolOptions,
+  modelToolsForSpeech,
+  modelToolsForTurn,
+  speechOwed,
+  speechToolOptions,
+  spokenMessage,
+  toolOnlyMessage,
+  RESPOND_TO_CALLER_ACTION,
+} from "./agent-step/index.js";
+
+/** Required-call mode is a property of the TOOL: a tool built in that mode
+ *  carries the library's speech control in its schema. False while no tool is
+ *  registered, and for a tool built with `toolChoice: "auto"`. */
+function builtInRequiredMode(): boolean {
+  return (tools as readonly unknown[]).some((tool) =>
+    JSON.stringify((tool as { schema?: unknown }).schema ?? null).includes(
+      `"${RESPOND_TO_CALLER_ACTION}"`,
+    ),
+  );
+}
 
 /** True when a handoff executor succeeded in THIS turn — i.e. after the last
  *  human message there is a tool result carrying `"isHandoff":true` (the
@@ -45,47 +76,34 @@ function handoffAcceptedThisTurn(msgs: BaseMessage[]): boolean {
   return false;
 }
 
-/** Post-model hook: when a handoff was accepted this turn, rewrite the final
- *  spoken reply IN PLACE (same message id) so it carries the handoff metadata
- *  the middleware reads — the exact `additional_kwargs` handoff contract:
- *  `{ handoff_type, handoff_reason, handoff_metadata: { service_type,
- *  success_message }, is_handoff: true }`.
+/** When a handoff was accepted this turn, stamp the turn's final spoken reply
+ *  with the handoff metadata the middleware reads — the exact
+ *  `additional_kwargs` handoff contract: `{ handoff_type, handoff_reason,
+ *  handoff_metadata: { service_type, success_message }, is_handoff: true }`.
  *
  *  Sync (`/runs/wait`): the middleware reads these kwargs off the final
  *  message — works as-is.
  *  Streaming: LangGraph JS only surfaces this annotated message in `updates`
  *  stream events (never in `messages`) — the middleware must subscribe with
  *  stream_mode ["messages-tuple","updates"]. See the reference. */
-function annotateHandoffReply(state: State): Partial<State> {
-  const msgs = (state.messages ?? []) as BaseMessage[];
-  const last = msgs[msgs.length - 1];
+function annotateHandoffReply<M extends AIMessage>(state: State, reply: M): M {
   const handoff = state.pendingHandoff;
-  if (!handoff || !last || last.getType() !== "ai") return {};
-  const ai = last as AIMessage;
-  if ((ai.tool_calls ?? []).length > 0) return {}; // not the final reply yet
-  if (ai.additional_kwargs?.is_handoff) return {}; // already annotated
-  if (!handoffAcceptedThisTurn(msgs)) return {};
-
-  const annotated = new AIMessage({
-    id: ai.id,
-    content: ai.content,
-    additional_kwargs: {
-      ...ai.additional_kwargs,
-      handoff_type: handoff.serviceType,
-      handoff_reason: handoff.reason,
-      handoff_metadata: {
-        service_type: handoff.serviceType,
-        success_message: handoff.successMessage,
-      },
-      is_handoff: true,
+  if (!handoff || (reply.tool_calls ?? []).length > 0) return reply; // not the final reply
+  if (!handoffAcceptedThisTurn((state.messages ?? []) as BaseMessage[])) return reply;
+  reply.additional_kwargs = {
+    ...reply.additional_kwargs,
+    handoff_type: handoff.serviceType,
+    handoff_reason: handoff.reason,
+    handoff_metadata: {
+      service_type: handoff.serviceType,
+      success_message: handoff.successMessage,
     },
-    response_metadata: ai.response_metadata,
-  });
-  // Same id → the messages reducer replaces the original reply in place.
-  return { messages: [annotated] } as Partial<State>;
+    is_handoff: true,
+  };
+  return reply;
 }
 
-export function createAgent(): ReturnType<typeof createReactAgent> {
+export function createAgent() {
   console.log(
     "[agent] config: azure_openai_instance=",
     new URL(llmEnv.endpoint).hostname.split(".")[0],
@@ -107,19 +125,74 @@ export function createAgent(): ReturnType<typeof createReactAgent> {
   });
   console.log("[agent] AzureChatOpenAI client built");
 
-  return createReactAgent({
-    llm: model,
+  const requiredMode = builtInRequiredMode();
+  console.log("[agent] tool-calling mode:", requiredMode ? "required" : "auto");
+
+  async function agentNode(state: State): Promise<Partial<State>> {
+    const messages = state.messages ?? [];
+    const send = (reply: AIMessage): Partial<State> =>
+      ({ messages: [annotateHandoffReply(state, reply)] }) as Partial<State>;
+
+    if (!requiredMode) {
+      // AUTO: the model answers with text or calls a tool. Still one tool call
+      // per model turn — sibling calls would each read the same state
+      // snapshot, and a pending confirmation could execute twice.
+      const bound = tools.length > 0
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ? model.bindTools(tools as any, { parallel_tool_calls: false })
+        : model;
+      return send((await bound.invoke(buildPrompt(state))) as AIMessage);
+    }
+
+    // 1. A reply the speech control already carries: deliver it. NO model call.
+    const reply = completedReply(messages);
+    if (reply) return send(reply);
+
+    // 2. THE SPOKEN ANSWER. The turn's tool call returned a result the caller
+    //    must hear. Calls are switched off and there is NO `langsmith:nostream`
+    //    tag, so the text streams. Which invocation speaks is decided by the
+    //    engine's result, never by the model.
+    if (speechOwed(messages)) {
+      const speaker = model.bindTools(
+        modelToolsForSpeech([...tools], messages) as never,
+        speechToolOptions(),
+      );
+      return send(spokenMessage(await speaker.invoke(buildPrompt(state))));
+    }
+
+    // 3. THE TOOL CALL. Exactly one, bound to THIS invocation's surface — the
+    //    same tool objects every time; never cache the bound model. Tagged
+    //    `langsmith:nostream`: a call's tokens are never speech, and any prose
+    //    beside it is dropped.
+    const bound = model.bindTools(
+      modelToolsForTurn([...tools], messages) as never,
+      modelToolOptions({ tool: { toolChoice: "required" } }),
+    );
+    const response = await bound.invoke(buildPrompt(state), { tags: ["langsmith:nostream"] });
+    return { messages: [toolOnlyMessage(response)] } as Partial<State>;
+  }
+
+  const routeAfterAgent = (state: State): "tools" | typeof END => {
+    const last = (state.messages ?? []).at(-1) as AIMessage | undefined;
+    return (last?.tool_calls?.length ?? 0) > 0 ? "tools" : END;
+  };
+
+  // After the tools the graph returns to `agent`: that pass delivers (1) or
+  // speaks (2) the result and ends the turn — or, in auto mode, lets the model
+  // answer. A tool that opts into the LIBRARY handoff (`handoff: <HandoffSpec>`
+  // in its index.ts) also needs the resolver node: add
+  //   .addNode(HANDOFF_NODE, createHandoffNode<State>(handoffSpec))
+  //   .addConditionalEdges("tools", (s) => (handoffRequested(s) ? HANDOFF_NODE : "agent"), [HANDOFF_NODE, "agent"])
+  //   .addEdge(HANDOFF_NODE, END)
+  // in place of the plain tools → agent edge (agent-step-api.md <handoff>).
+  //
+  // `input: AgentInputSchema` validates an invoke AT THE BOUNDARY (see state.ts).
+  return new StateGraph({ state: AgentStateSchema, input: AgentInputSchema })
+    .addNode("agent", agentNode)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    tools: tools as any,
-    // The single Zod state schema (see state.ts) drives both the graph channels
-    // and the runner's intra-batch merger. `createReactAgent` takes no separate
-    // invoke `input` schema — graduate to `new StateGraph({ state, input })` with
-    // the exported `AgentInputSchema` when you need invoke-boundary validation.
-    stateSchema: AgentStateSchema,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    prompt: buildPrompt as any,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    postModelHook: annotateHandoffReply as any,
-    checkpointSaver: new MemorySaver(),
-  });
+    .addNode("tools", new ToolNode(tools as any))
+    .addEdge(START, "agent")
+    .addConditionalEdges("agent", routeAfterAgent, ["tools", END])
+    .addEdge("tools", "agent")
+    .compile({ checkpointer: new MemorySaver() });
 }

@@ -49,7 +49,7 @@ type PrereqName = "customerVerified" | "cardVerified";
 
 function makeConfig() {
   return defineConfig<ActionName, PrereqName>({
-    tool: { name: "test_tool", description: "test tool" },
+    tool: { name: "test_tool", description: "test tool", toolChoice: "auto" as const },
     actions: {
       verify_customer: {
         description: "verify the customer",
@@ -760,7 +760,7 @@ function makeFlowOpts(mock?: {
   };
   const verifiers: VerifierRegistry<S> = {};
   const cfg = defineConfig<FlowActionName, string>({
-    tool: { name: "flow_tool", description: "flow test tool" },
+    tool: { name: "flow_tool", description: "flow test tool", toolChoice: "auto" as const },
     actions: {
       open_flow_a: {
         description: "open flow A",
@@ -1454,7 +1454,7 @@ function makeSoeOpts(): {
 } {
   const calls = { read: 0, mutate: 0 };
   const config = defineConfig<"read_thing" | "mutate_thing", never>({
-    tool: { name: "soe_tool", description: "soleOnExecute tool" },
+    tool: { name: "soe_tool", description: "soleOnExecute tool", toolChoice: "auto" as const },
     actions: {
       read_thing: {
         description: "read",
@@ -1647,7 +1647,7 @@ function makeMatchOpts(mock: MatchMockOpts = {}): {
 } {
   const calls: MatchCalls = { open: 0, capture: 0, commit: 0, issue: 0 };
   const config = defineConfig<"open_flow" | "capture_value" | "commit_value" | "issue_otp", never>({
-    tool: { name: "match_tool", description: "match-pattern test tool" },
+    tool: { name: "match_tool", description: "match-pattern test tool", toolChoice: "auto" as const },
     actions: {
       open_flow: {
         description: "open the flow",
@@ -1967,7 +1967,7 @@ test("issuesOtp: the match's OWN CONSUMER may issue — confirming the value sen
   // that consumes the repeat AND issues.
   const calls = { open: 0, capture: 0, confirm: 0 };
   const config = defineConfig<"open_flow" | "capture_value" | "confirm_and_issue" | "use_otp", never>({
-    tool: { name: "fold_tool", description: "consumer-issues-otp test tool" },
+    tool: { name: "fold_tool", description: "consumer-issues-otp test tool", toolChoice: "auto" as const },
     actions: {
       open_flow: {
         description: "open the flow",
@@ -2097,7 +2097,7 @@ test("otp lockdown: a same-flow issuer may re-run (re-send the code without abor
   // stays locked out.
   const calls = { open: 0, send: 0, sendOther: 0, use: 0 };
   const config = defineConfig<"open_flow" | "send_code" | "send_code_other" | "use_otp", never>({
-    tool: { name: "resend_tool", description: "otp re-send admission test tool" },
+    tool: { name: "resend_tool", description: "otp re-send admission test tool", toolChoice: "auto" as const },
     actions: {
       open_flow: {
         description: "open the flow",
@@ -2287,7 +2287,7 @@ function makeInvalidateOpts(): BuildAgentStepToolOptions<
 > {
   return {
     config: defineConfig<InvActionName, never>({
-      tool: { name: "test_tool", description: "test tool" },
+      tool: { name: "test_tool", description: "test tool", toolChoice: "auto" as const },
       actions: {
         set_card: {
           description: "set the card; changes here clear amount slots",
@@ -2435,7 +2435,7 @@ test("invalidations: executor's own writes to downstream slots win over the casc
   const selfSelectors = { set_amount: (s: SelfS) => s };
   const opts: BuildAgentStepToolOptions<SelfS, "set_amount", never, typeof selfSelectors> = {
     config: defineConfig<"set_amount", never>({
-      tool: { name: "test_tool", description: "test tool" },
+      tool: { name: "test_tool", description: "test tool", toolChoice: "auto" as const },
       actions: {
         set_amount: {
           description: "set amount + rewrite match",
@@ -2481,7 +2481,7 @@ test("composed tool description indexes actions by summary, not full description
   const { opts } = makeOpts();
   const SENTINEL = "FULL_MECHANICS_TEXT_THAT_MUST_NOT_BE_DUPLICATED_IN_THE_BLOB";
   const cfg = defineConfig<ActionName, PrereqName>({
-    tool: { name: "test_tool", description: "lead paragraph" },
+    tool: { name: "test_tool", description: "lead paragraph", toolChoice: "auto" as const },
     actions: {
       // Rows are required of every action (an executor result names one), so
       // even a description-composition fixture declares its result space.
@@ -2555,7 +2555,7 @@ function makeAhOpts(
   > = {},
 ): BuildAgentStepToolOptions<AHState, "call_backend", never, typeof ahSelectors> {
   const config = defineConfig<"call_backend", never>({
-    tool: { name: "ah_tool", description: "auto-handoff test tool" },
+    tool: { name: "ah_tool", description: "auto-handoff test tool", toolChoice: "auto" as const },
     actions: {
       call_backend: {
         description: "call a backend that may fail",
@@ -2744,7 +2744,7 @@ function makeGatedAhOpts(
   > = {},
 ): BuildAgentStepToolOptions<GatedAHState, "call_backend", never, typeof gatedAhSelectors> {
   const config = defineConfig<"call_backend", never>({
-    tool: { name: "gated_ah_tool", description: "gated auto-handoff test tool" },
+    tool: { name: "gated_ah_tool", description: "gated auto-handoff test tool", toolChoice: "auto" as const },
     actions: {
       call_backend: {
         description: "confirm-gated call to a backend that may fail",
@@ -2937,7 +2937,7 @@ function makeNormOpts(): {
   return {
     opts: {
       config: defineConfig<"set_digits" | "read_digits", never>({
-        tool: { name: "norm_tool", description: "normalization test tool" },
+        tool: { name: "norm_tool", description: "normalization test tool", toolChoice: "auto" as const },
         actions: {
           set_digits: {
             description: "confirm-required digit write",
@@ -3099,7 +3099,7 @@ test("invalidations: fresh-but-value-equal OBJECT re-write does NOT clear downst
   const objSelectors = { set_holder: (s: ObjS) => s };
   const opts: BuildAgentStepToolOptions<ObjS, "set_holder", never, typeof objSelectors> = {
     config: defineConfig<"set_holder", never>({
-      tool: { name: "obj_tool", description: "object invalidation test" },
+      tool: { name: "obj_tool", description: "object invalidation test", toolChoice: "auto" as const },
       actions: {
         set_holder: {
           description: "sets holder; changes clear derived",

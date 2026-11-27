@@ -73,7 +73,7 @@ function makeOpts(
   mutate(actions);
   return {
     config: defineConfig<string, never>({
-      tool: { name: "declare_test_tool", description: "declare hardening tool" },
+      tool: { name: "declare_test_tool", description: "declare hardening tool", toolChoice: "auto" as const },
       actions,
     }),
     stateSchema,

@@ -592,8 +592,13 @@ export interface AgentStepConfig<
   tool: {
     name: string;
     description: string;
-    /** How the model is bound to this tool. Default `"auto"`: the model may
-     * answer with text or call the tool.
+    /** How the model is bound to this tool. Default `"required"` (since
+     * 5.0.0; `DEFAULT_TOOL_CHOICE`).
+     *
+     * `"auto"`: the model may answer with text or call the tool — the mode
+     * the `createReactAgent` graph runs. A caller turn answered without a
+     * call never reaches the engine, so none of its bounds can count it
+     * (`countToolFreeReply` is the host-side bound for that path).
      *
      * `"required"`: every model invocation makes exactly one call to this
      * tool. Speech becomes the library-owned `respond_to_caller` control, each

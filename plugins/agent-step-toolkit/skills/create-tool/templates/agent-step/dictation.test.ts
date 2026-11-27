@@ -45,7 +45,7 @@ const CAPTURE_ASK = { action: "capture_value" } as const;
 
 function makeOpts(): BuildAgentStepToolOptions<S, ActionName, never, typeof selectors> {
   const config = defineConfig<ActionName, never>({
-    tool: { name: "dictation_test_tool", description: "dictation test tool" },
+    tool: { name: "dictation_test_tool", description: "dictation test tool", toolChoice: "auto" as const },
     actions: {
       ask_source: {
         description: "a step whose verdict asks the caller for a value",
