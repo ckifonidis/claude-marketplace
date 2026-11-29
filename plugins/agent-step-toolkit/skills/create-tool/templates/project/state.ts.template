@@ -15,7 +15,7 @@
 // Each channel carries its reducer + default via `withLangGraph` (the langgraph
 // zod-state mechanism): a field with a reducer becomes a `BinaryOperatorAggregate`
 // channel, a field without becomes `LastValue` (replace-on-write). The SAME schema
-// is wired as the graph's `stateSchema` (createReactAgent in agent.ts) AND drives
+// is wired as the graph's state (the StateGraph in agent.ts) AND drives
 // the runner's intra-batch merger (`stateSchema` in each tool's index.ts) — one
 // source of truth for both reducers and validation, no Annotation/Zod drift.
 //
@@ -138,9 +138,8 @@ export type State = ExtractStateType<typeof AgentStateSchema>;
  *  agent-written `pendingHandoff`, then `.partial()` so every inbound field is
  *  optional (the CLI sends only `messages`; the channel adds the rest).
  *
- *  `createReactAgent` (used in agent.ts) takes no separate `input` schema, so this
- *  is exported for the day the project graduates to a hand-built graph:
- *  `new StateGraph({ state: AgentStateSchema, input: AgentInputSchema })` then
+ *  agent.ts wires it — `new StateGraph({ state: AgentStateSchema, input:
+ *  AgentInputSchema })` — which
  *  coerces / rejects a wrong-typed or internal-slot-injecting invoke AT THE
  *  BOUNDARY (a `StateGraphInputError`) instead of letting it crash a downstream
  *  consumer, and Studio renders a typed input form. Add `z.coerce.*` on a field in

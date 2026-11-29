@@ -40,7 +40,7 @@ const selectors = { write: (s: ZS) => s };
 
 function makeOpts(): BuildAgentStepToolOptions<ZS, ActionName, never, typeof selectors> {
   const config = defineConfig<ActionName, never>({
-    tool: { name: "zod_state_tool", description: "writes two fields" },
+    tool: { name: "zod_state_tool", description: "writes two fields", toolChoice: "auto" as const },
     actions: {
       write: {
         description: "write first_wins + last_write",

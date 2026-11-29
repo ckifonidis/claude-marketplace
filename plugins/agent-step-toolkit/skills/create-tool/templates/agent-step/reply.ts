@@ -1,6 +1,7 @@
 // FILE: src/agent-step/reply.ts
 //
-// Required-call mode (`config.tool.toolChoice: "required"`): every model
+// Required-call mode (`config.tool.toolChoice: "required"`, the default since
+// 5.0.0): every model
 // invocation makes exactly one call to the agent-step tool, and speech is the
 // library-owned `respond_to_caller` control instead of free assistant text.
 // This module is the host-facing half of that mode — the per-turn model
@@ -50,6 +51,7 @@
 
 import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
 import { convertToOpenAITool } from "@langchain/core/utils/function_calling";
+import { toolChoiceOf } from "./tool-choice.js";
 import { ENGINE_TEXT, formatMessage } from "./engine-text.js";
 import type { StepResult } from "./types.js";
 import type { AwaitingInput } from "./state.js";
@@ -139,12 +141,12 @@ function scopeReplyKinds<T>(tool: T, result: Record<string, unknown> | undefined
 }
 
 /** The bind options for the host's `bindTools` call: the config's
- *  `toolChoice` (default `"auto"`) and, in BOTH modes, one tool call per model
+ *  `toolChoice` (default `"required"`) and, in BOTH modes, one tool call per model
  *  turn. Multi-step work already rides one call's `steps` batch, and sibling
  *  calls would each read the same state snapshot — a pending confirmation
  *  could then execute twice, which the runner cannot see from inside a call. */
 export function modelToolOptions(config: { tool: { toolChoice?: "auto" | "required" } }) {
-  return { parallel_tool_calls: false, tool_choice: config.tool.toolChoice ?? "auto" } as const;
+  return { parallel_tool_calls: false, tool_choice: toolChoiceOf(config.tool) } as const;
 }
 
 /** Is the next model invocation the SPOKEN ANSWER? True when the latest result

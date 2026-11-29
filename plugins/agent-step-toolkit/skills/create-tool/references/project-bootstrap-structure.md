@@ -34,7 +34,7 @@ The shape produced by the `bootstrap-project` workflow. This is a complete LangG
     ├── llm-env.ts                # AZURE_OPENAI_* env loader
     ├── cli-env-init.ts           # side-effect-only: suppresses backend trace logs in CLI
     ├── state.ts                  # graph state — messages + awaitingInput + currentFlow + pagedRead
-    ├── agent.ts                  # createReactAgent wire-up
+    ├── agent.ts                  # hand-rolled graph (required tool calling)
     ├── graph.ts                  # exports `graph` (langgraph.json points here)
     ├── prompt.ts                 # system prompt with TBD section placeholders
     ├── cli.ts                    # streaming REPL (npm run cli)
@@ -107,7 +107,7 @@ Verbatim copy of the runner library. The skill treats these as templates-by-copy
 
 **state.ts** — a single Zod `AgentStateSchema` (`MessagesZodState.extend({...})`) — the one source of truth for both reducers and validation, no Annotation/Zod dual definition. Spreads the library's `agentStepZodShape` (the six library-managed slots `awaitingInput` / `currentFlow` / `pagedRead` / `spentLadders` / `handoff` / `errorCount`, each `withLangGraph`-wrapped with its reducer/default) and declares the CHANNEL WIRE CONTRACT slots (snake_case `user_id` / `customer_code` / `role` / `channel` with preserve-initial reducers via `withLangGraph` — the middleware's invoke-input field names; never rename) plus the `pendingHandoff` slot + `PendingHandoff` type the scaffold handoff machinery uses (see `streaming-and-channel-contract.md`). Exports `State = ExtractStateType<typeof AgentStateSchema>` (the value types nodes receive) and `AgentInputSchema` — the state schema minus `agentStepInternalSlotMask` + `pendingHandoff`, `.partial()`, with `messages` re-attached from `MessagesZodState.shape.messages` (so LangGraph Studio keeps rendering its chat input box rather than the raw-state editor) — the graph input schema for invoke-boundary validation when a hand-built `StateGraph` is used. Per-tool slots (via `withLangGraph`) are added in this file as tools are introduced.
 
-**agent.ts** — Builds the `createReactAgent` with `AzureChatOpenAI` LLM + `MemorySaver` checkpointer + the tools registered in `src/tools/index.ts` + the prompt builder. Includes the `postModelHook` handoff annotator: when a tool's handoff executor wrote `pendingHandoff` this turn, the final reply is stamped with the middleware's `is_handoff` `additional_kwargs` contract. A no-op until a handoff tool exists — keep it in place.
+**agent.ts** — Builds a hand-rolled `StateGraph` (`agent` ↔ `tools`, `input: AgentInputSchema`) with `AzureChatOpenAI` LLM + `MemorySaver` checkpointer + the tools registered in `src/tools/index.ts` + the prompt builder. Its agent node is the REQUIRED-tool-calling node (the default mode since agent-step 5.0.0): deliver a completed reply, speak a result that awaits the caller with calls switched off, otherwise make exactly one tool call. The mode is read from the tools, so before the first tool exists — and for a tool that opts out with `toolChoice: "auto"` — the node is the plain ReAct step. Includes the handoff annotator: when a tool's handoff executor wrote `pendingHandoff` this turn, the final reply is stamped with the middleware's `is_handoff` `additional_kwargs` contract. A no-op until a handoff tool exists — keep it in place.
 
 **graph.ts** — Single export `graph` — what `langgraph.json` references. Logs env presence at load (useful for diagnosing missing env in deployed containers).
 

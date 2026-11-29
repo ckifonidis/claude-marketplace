@@ -22,6 +22,7 @@
  *  must stay import-light (no executors, no env) can call this with exactly
  *  what they already export. */
 import { captureFieldsOf } from "../capture.js";
+import { toolChoiceOf } from "../tool-choice.js";
 import { repeatableConfirmationActionsOf } from "./activation.js";
 
 export interface ProtocolSurface {
@@ -59,7 +60,7 @@ export function composeProtocolPrompt(surface: ProtocolSurface): string {
   );
   const handoff = surface.handoff != null;
 
-  if (surface.config.tool.toolChoice === "required") {
+  if (toolChoiceOf(surface.config.tool) === "required") {
     // `repeat_pending_question` and the reply kinds exist only when some gate
     // opted into `repeatReadBack` — the same roster that activates them
     // (compile/activation.ts). Without one they are absent from the tool, and

@@ -54,7 +54,7 @@ type ActionName = "read_thing" | "change_thing";
 
 function makeConfig() {
   return defineConfig<ActionName, never, S>({
-    tool: { name: "test_tool", description: "test tool" },
+    tool: { name: "test_tool", description: "test tool", toolChoice: "auto" as const },
     actions: {
       read_thing: {
         description: "read the thing",

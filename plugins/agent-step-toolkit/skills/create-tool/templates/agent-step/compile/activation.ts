@@ -9,6 +9,7 @@
 // per-caller difference is `conservativeLifecycle` (validate runs before the
 // lifecycle analysis and passes `true` so reserved names stay reserved).
 
+import { toolChoiceOf } from "../tool-choice.js";
 import type { z } from "zod";
 import type { ActionDef } from "../types.js";
 import type { HandoffRequest } from "../state.js";
@@ -73,7 +74,7 @@ export function buildControlActivation<ActionName extends string>(
   inputs: ActivationInputs<ActionName>,
 ): ControlActivation {
   return {
-    toolRepliesEnabled: inputs.toolChoice === "required",
+    toolRepliesEnabled: toolChoiceOf({ toolChoice: inputs.toolChoice }) === "required",
     hasLifecycleOpts:
       inputs.conservativeLifecycle === true || hasAnyLifecycleOpt(inputs.actions),
     handoffEnabled: inputs.handoff != null,

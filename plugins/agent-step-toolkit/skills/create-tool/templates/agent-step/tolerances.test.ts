@@ -82,7 +82,7 @@ type Opts = BuildAgentStepToolOptions<S, ActionName, never, typeof selectors>;
 
 function makeOpts(extra: Partial<Opts> = {}): Opts {
   const config = defineConfig<ActionName, never>({
-    tool: { name: "tolerance_tool", description: "tolerance tool" },
+    tool: { name: "tolerance_tool", description: "tolerance tool", toolChoice: "auto" as const },
     actions: {
       capture_value: {
         description: "receives a dictated value",

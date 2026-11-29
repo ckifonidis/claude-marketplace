@@ -61,6 +61,7 @@ function makeOpts(repeatEnabled = true): {
     tool: {
       name: "repeat_confirmation_test_tool",
       description: "repeat-confirmation test tool",
+      toolChoice: "auto" as const,
     },
     actions: {
       repeatable_change: {
@@ -437,7 +438,7 @@ const ASK_TEXT = "Πείτε μου τον αριθμό του φορολογι�
 
 function makeAskOpts(withRender: boolean) {
   const config = defineConfig<"gated" | "ask_source" | "capture_value", never>({
-    tool: { name: "repeat_ask_test_tool", description: "repeat-at-ask test tool" },
+    tool: { name: "repeat_ask_test_tool", description: "repeat-at-ask test tool", toolChoice: "auto" as const },
     actions: {
       // A repeatable gate exists ONLY to activate the control.
       gated: {

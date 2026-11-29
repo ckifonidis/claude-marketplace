@@ -150,7 +150,7 @@ function builtInRequiredMode(tools: readonly unknown[]): boolean {
 }
 
 /** Bind the model the way the graph does. Auto: the tools as-is, once (the
- *  bootstrap `createReactAgent` binding). Required: per invocation, through
+ *  auto-mode binding). Required: per invocation, through
  *  the library's own helpers — which invocation this is, and the surface it
  *  sees, both depend on the latest tool result in `messages`, so nothing is
  *  cached. */

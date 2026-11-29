@@ -43,7 +43,7 @@ function makeOpts(
   verdicts: Record<string, VerdictDef>,
 ): BuildAgentStepToolOptions<S, ActionName, never, typeof selectors> {
   const config = defineConfig<ActionName, never>({
-    tool: { name: "verdict_test_tool", description: "verdict-map test tool" },
+    tool: { name: "verdict_test_tool", description: "verdict-map test tool", toolChoice: "auto" as const },
     actions: {
       act: {
         description: "an action with declared verdict rows",

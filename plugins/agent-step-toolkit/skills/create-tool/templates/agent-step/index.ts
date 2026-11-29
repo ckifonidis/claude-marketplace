@@ -45,6 +45,7 @@ export type { AbortPolicy } from "./controls/contract.js";
 // `modelToolsForTurn(tools, messages)` with `modelToolOptions(config)`, wraps
 // the response in `toolOnlyMessage`, and delivers `completedReply` from its
 // agent node. reply.ts states the wiring and what the mode assumes of the host.
+export { DEFAULT_TOOL_CHOICE, toolChoiceOf } from "./tool-choice.js";
 export { completedReply, modelToolOptions, modelToolsForSpeech, modelToolsForTurn, renderReplyText, speechOwed, speechToolOptions, spokenMessage, toolOnlyMessage, RESPOND_TO_CALLER_ACTION } from "./reply.js";
 // The required-mode turn classification as it appears in the tool call's
 // arguments — exported so a host harness that scripts or records calls reads
@@ -149,6 +150,17 @@ export { REFUSAL_KINDS } from "./controls/note-refusal.js";
 // the latest human message id) — the same identity the confirmation gate and
 // the bounded-choice control use. Exported so hosts stop re-deriving it.
 export { resolveCallerTurnId } from "./interaction/turn-identity.js";
+
+// The tool-free-reply counter (auto mode): the bound on caller turns the model
+// answers with NO tool call — the one path the runner cannot count, because
+// it does not run. The host's model node calls it with each model reply; past
+// `max` it returns the atomic escalation handoff patch. See
+// interaction/tool-free-reply.ts.
+export {
+  countToolFreeReply,
+  TOOL_FREE_REPLIES_KEY,
+} from "./interaction/tool-free-reply.js";
+export type { ToolFreeReplyPolicy } from "./interaction/tool-free-reply.js";
 
 // Read-pagination primitives. Pure, domain-agnostic helpers for tool read
 // executors — the runner does not use them. A tool's list reads use these to

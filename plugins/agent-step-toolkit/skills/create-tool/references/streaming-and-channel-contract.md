@@ -190,8 +190,8 @@ service catalog and the prompt policy differ.
   stay resumable). Middlewares need no change for this; it is stated here because thread reuse is
   the middleware-side fact the behavior depends on — while delegate mode (off_topic only) calls the delegate deployment directly and keeps the
   conversation — its final message is NOT a handoff (no `is_handoff`; informational
-  `delegated_to` only). Requires a hand-rolled graph (conditional edge — `createReactAgent`
-  can't express it) and clients/middleware streaming `["messages-tuple", "custom"]` for the
+  `delegated_to` only). Requires the conditional edge after the tool node (the scaffold graph is hand-rolled;
+  `createReactAgent` can't express it) and clients/middleware streaming `["messages-tuple", "custom"]` for the
   control-plane events (`handoff`, `delegated_token`, `handoff_complete`). See
   `agent-step-api.md` `<handoff>`.
 
@@ -227,7 +227,7 @@ Three facts that break common middleware assumptions:
    `messages` events — the required-tool-calling subsection below depends on it, and records
    what was observed. The mandate is unchanged: detect handoffs in `updates`, and dedupe by
    message id.)
-3. **The reply node is named `agent`** (createReactAgent) — if the middleware filters
+3. **The reply node is named `agent`** (the scaffold graph, and `createReactAgent`) — if the middleware filters
    tokens per node, that filter must include it.
 
 ### UX note — what the caller hears before the transfer
@@ -250,9 +250,9 @@ three kinds of frame on the `messages` stream, all from node `agent`:
 | a delivered reply | a turn that only speaks; the presentation of a result with no `continuation`; an in-place decline | ONE message chunk holding the complete text, with a fresh message id and a `tool_call_chunks` key (empty) |
 
 An agent on agent-step 4.1.x — or a 4.2.0 host that does not wire the spoken answer — emits only the
-first and the third: every reply arrives whole. This mode runs on a hand-rolled graph with the
-library handoff (`resolve_handoff`), not on the `createReactAgent` scaffold, so there is no
-`post_model_hook` event.
+first and the third: every reply arrives whole. This mode runs on a hand-rolled graph — the scaffold's since 5.0.0 — not on
+`createReactAgent`, so there is no `post_model_hook` event: the scaffold's `pendingHandoff`
+annotation rides the `agent` node's own update.
 
 Observed twice on 2026-11-20, with the same result. In-process: LangGraph JS 1.3.7, `graph.stream`
 with modes `messages` / `updates`, the real OpenAI client against a scripted streaming endpoint.
