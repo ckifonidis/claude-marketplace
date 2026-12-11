@@ -51,6 +51,8 @@ The read-only Azure DevOps check comes after the file is valid (Step 6).
 
 On stages whose mode is `handoff`: the `settingsFiles` that travel to the receiving team, relative to the component root, and an optional component `beforePromote` pointer. You may check with Glob that each path exists in the working tree, but say that it is read at the promoted commit when a package is built; a path missing there is a blocking finding then, not now.
 
+If the receiving team deploys through pipelines that take payloads (copy image, set image, set configuration, …), offer to declare them now with [configure-handoff-tasks.md](configure-handoff-tasks.md): every handoff package then carries the rendered steps file. It can also be done later.
+
 ## Step 5: Verification and checklist (optional)
 
 1. **Verification** per stage, only from the user: HTTP checks (URL, `GET` or `HEAD`, expected statuses, header → environment variable **names**), an optional version check (URL, `json-path` or regex with group `version`, `compare` `commit` or `tag`), an optional smoke command (argv). Remind the user that on a stage the operator's team does not own, smoke checks are reported "not run (stage not owned)". No block = "no real-world verification configured", which is a valid answer.

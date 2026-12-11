@@ -166,7 +166,8 @@ The bundled engine runs on Node.js 20 or later.
   a Git change directly.
 - `/promote <component> <stage> [action]` is the only skill that can queue a pipeline.
   It shows the exact Azure DevOps run and asks for confirmation for a stage your team owns.
-  For a handoff stage, it prepares the artifacts for the receiving team.
+  For a handoff stage, it prepares the artifacts for the receiving team. When the component declares
+  the receiving team's deployment tasks, the package also carries the rendered steps as one JSON array.
 
 The workspace's `.release-radar/workspace.json` lists the stages and member components.
 Each member keeps its own `.release-radar/component.json`. A local repos file maps those

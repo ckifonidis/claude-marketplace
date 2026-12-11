@@ -22,6 +22,7 @@
  * | `snapshot`            | `.release-radar/snapshots/<engine name>.json`      | engine         | yes                              |
  * | `handoff-manifest`    | `.release-radar/handoff/<package>/manifest.json`   | engine         | yes                              |
  * | `handoff-copy`        | `.release-radar/handoff/<package>/files/**`        | engine         | NEVER — checked against sha256 (82a) |
+ * | `handoff-steps`       | `.release-radar/handoff/<package>/<component>-steps.json` | engine  | NEVER — checked against sha256    |
  * | `workspace-index`     | `--index <file>` (the per-user index)              | per-user       | yes                              |
  *
  * ¹ In a single-repo project the member's clone IS the workspace repository, so its files are
@@ -218,6 +219,18 @@ function scanWorkspace(path, files, orphans, members) {
                 packageDir: pkg.dir,
                 never: `verbatim copy of ${copy.path} at ${copy.sourceCommit} (sha256 matches the manifest) — never re-formatted`,
                 ...(copy.error === undefined ? {} : { error: copy.error }),
+            });
+        }
+        for (const task of pkg.tasks) {
+            files.push({
+                file: task.file,
+                kind: "handoff-steps",
+                owner: "engine",
+                state: task.state === "verbatim" ? "canonical" : "invalid",
+                changes: [],
+                packageDir: pkg.dir,
+                never: `rendered deployment steps ${task.relative} (sha256 matches the manifest) — never re-formatted`,
+                ...(task.error === undefined ? {} : { error: task.error }),
             });
         }
         orphans.push(...pkg.strays);

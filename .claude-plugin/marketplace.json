@@ -53,8 +53,8 @@
     {
       "name": "release-radar",
       "source": "./plugins/release-radar",
-      "description": "Track container deployments across release stages with deployment-status, assess the changes between builds with change-risk, and use promote to preview and confirm an Azure DevOps pipeline run or prepare a handoff for the team that owns the next stage. Supports Azure App Service, Azure Container Apps, Kubernetes, Docker Compose and configured commands. Includes a compiled Node.js engine.",
-      "version": "0.1.0",
+      "description": "Track container deployments across release stages with deployment-status, assess the changes between builds with change-risk, and use promote to preview and confirm an Azure DevOps pipeline run or prepare a handoff for the team that owns the next stage, including that team's deployment steps when the component declares them. Supports Azure App Service, Azure Container Apps, Kubernetes, Docker Compose and configured commands. Includes a compiled Node.js engine.",
+      "version": "0.2.0",
       "author": {
         "name": "Charalampos Kyfonidis"
       },

@@ -9,6 +9,9 @@
  *   manifest.json                     canonical (schemaVersion 1, key order below)
  *   files/<declared settings path>    each declared settings file, VERBATIM: the exact bytes of
  *                                     `git cat-file blob <promoted commit>:<path>`
+ *   <component>-steps.json            the rendered deployment steps: ONE plain JSON array of the
+ *                                     task payloads in execution order (only when component.json
+ *                                     declares handoff.tasks and every step could be rendered)
  * ```
  * The time is UTC; `-<n>` disambiguates packages created in the same millisecond. Ordering is by
  * the parsed (time, n), never by raw string order. Package directories are created exclusively
@@ -33,6 +36,10 @@
  *   tag                   or null (digest-only reference)
  *   digest                "<algorithm>:<hex>", or the literal "digest unknown"
  *   targets[]  SORTED     the upstream targets running it
+ *   commitProof?          tag-resolved: the stage's tag convention resolved the image to the
+ *                         promoted commit; unproven: the stage declares tag convention "none",
+ *                         so the promoted commit is the operator's statement (always written
+ *                         since engine 0.2.0; absent in older packages)
  * files[]        SORTED by path, identity path
  *   path                  as declared in component.json (relative to the component root)
  *   sourceCommit          the commit the bytes were read at (= promotedCommit)
@@ -45,14 +52,31 @@
  *   files[]  SORTED by path   one diff per declared settings file (settings-diff.ts schema)
  * beforePromote
  *   workspace             workspace.json beforePromote[<stage>], or null
- *   component             component.json (at the promoted commit) handoff.beforePromote, or null
+ *   component             component.json (current) handoff.beforePromote, or null
  * literalSecretWarnings[] SORTED by file   { file, key } — KEY POINTERS only, never a value
+ * warnings[]?    SORTED   non-blocking findings the receiving team must see (always written since
+ *                         engine 0.2.0, possibly empty)
+ * tasks?                  only when component.json declares handoff.tasks for the stage
+ *   destinationTag
+ *     rule                next-version | git-tag | source-tag (component.json)
+ *     value               the tag the handoff stage receives, or null (why: see blocking)
+ *     source              derived (from the rule) | operator (--destination-tag) | null
+ *     derivedFrom         the deployed tag a next-version continues from, the git tag name, or
+ *                         the upstream image reference (source-tag); null when not derived
+ *   stepsFile             null when the steps could not be rendered (see blocking), or
+ *     file                <component>-steps.json (in the package directory)
+ *     sha256, bytes       of that file
+ *   steps[]   ORDERED     one entry per array element of the steps file, same order (empty when
+ *                         not rendered) — the file itself is a plain array without labels
+ *     name                the task name
+ *     target              the stage target of a perTarget task, or null for a shared task
  * ```
  *
  * ## Never rewritten (82a)
  * The copies are validated against the manifest — existence, byte length and sha256 — and are
  * never re-formatted, re-encoded or deleted by `format`. A mismatch makes the package `invalid`
- * ("copy differs from <commit>"); the remedy is to re-run `handoff-package`.
+ * ("copy differs from <commit>"); the remedy is to re-run `handoff-package`. The steps file is
+ * held to the same rule ("steps file differs from the manifest").
  *
  * ## Retention (39)
  * {@link pruneHandoffPackages} keeps, PER (component, stage), the newest `handoffRetention`
@@ -75,6 +99,10 @@ export const HANDOFF_DIR = "handoff";
 export const MANIFEST_FILE = "manifest.json";
 /** The directory of the verbatim copies inside a package. */
 export const COPIES_DIR = "files";
+/** The suffix of the deployment steps file (`<component>-steps.json`) inside a package. */
+export const STEPS_FILE_SUFFIX = "-steps.json";
+/** Engine-written steps file names (in the package directory). */
+export const STEPS_FILE_PATTERN = /^[a-z0-9][a-z0-9._-]*-steps\.json$/;
 /** The literal recorded when the image digest is not known (spec requirement 64). */
 export const DIGEST_UNKNOWN = "digest unknown";
 
@@ -106,6 +134,7 @@ export const HANDOFF_MANIFEST_SCHEMA = t.object([
         t.required("tag", t.nullable(TEXT)),
         t.required("digest", t.string({ pattern: /^(?:digest unknown|[A-Za-z][A-Za-z0-9+._-]*:[0-9a-fA-F]{32,})$/ })),
         t.required("targets", t.array(NAME, { order: { sorted: "$value" }, minItems: 1 })),
+        t.optional("commitProof", t.enum(["tag-resolved", "unproven"])),
       ]),
     ),
   ),
@@ -134,6 +163,32 @@ export const HANDOFF_MANIFEST_SCHEMA = t.object([
   t.required(
     "literalSecretWarnings",
     t.array(t.object([t.required("file", TEXT), t.required("key", t.string())]), { order: { sorted: "file" } }),
+  ),
+  t.optional("warnings", t.array(TEXT, { order: { sorted: "$value" } })),
+  t.optional(
+    "tasks",
+    t.object([
+      t.required(
+        "destinationTag",
+        t.object([
+          t.required("rule", t.enum(["next-version", "git-tag", "source-tag"])),
+          t.required("value", t.nullable(TEXT)),
+          t.required("source", t.nullable(t.enum(["derived", "operator"]))),
+          t.required("derivedFrom", t.nullable(TEXT)),
+        ]),
+      ),
+      t.required(
+        "stepsFile",
+        t.nullable(
+          t.object([
+            t.required("file", t.string({ pattern: STEPS_FILE_PATTERN })),
+            t.required("sha256", t.string({ pattern: /^[0-9a-f]{64}$/ })),
+            t.required("bytes", t.integer({ min: 0 })),
+          ]),
+        ),
+      ),
+      t.required("steps", t.array(t.object([t.required("name", NAME), t.required("target", t.nullable(NAME))]), { order: "ordered" })),
+    ]),
   ),
 ]);
 
@@ -191,11 +246,17 @@ export interface PackageCopy {
   readonly bytes: Buffer;
 }
 
+/** The rendered steps file to write; `file` matches {@link STEPS_FILE_PATTERN}. */
+export interface PackageTaskFile {
+  readonly file: string;
+  readonly bytes: Buffer;
+}
+
 /**
- * Writes a package: the verbatim copies first, the canonical manifest last. The directory must
- * not exist (never overwrites). @throws EngineError 1 when anything cannot be written.
+ * Writes a package: the verbatim copies and the task payloads first, the canonical manifest last.
+ * The directory must not exist (never overwrites). @throws EngineError 1 when anything cannot be written.
  */
-export function writeHandoffPackage(dir: string, manifest: HandoffManifest, copies: readonly PackageCopy[]): string {
+export function writeHandoffPackage(dir: string, manifest: HandoffManifest, copies: readonly PackageCopy[], taskFiles: readonly PackageTaskFile[] = []): string {
   const text = renderManifest(manifest);
   try {
     mkdirSync(dirname(dir), { recursive: true });
@@ -206,6 +267,12 @@ export function writeHandoffPackage(dir: string, manifest: HandoffManifest, copi
       const file = join(dir, COPIES_DIR, ...copy.path.split("/"));
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, copy.bytes, { flag: "wx" });
+    }
+    for (const task of taskFiles) {
+      if (!STEPS_FILE_PATTERN.test(task.file)) throw new Error(`steps file ${task.file} is not an engine steps file name`);
+      const file = join(dir, ...task.file.split("/"));
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, task.bytes, { flag: "wx" });
     }
     const manifestFile = join(dir, MANIFEST_FILE);
     writeFileSync(manifestFile, text, { encoding: "utf8", flag: "wx" });
@@ -223,6 +290,17 @@ export interface CopyCheck {
   readonly file: string;
   readonly path: string;
   readonly sourceCommit: string;
+  /** `verbatim`: present with the recorded length and sha256. */
+  readonly state: "verbatim" | "invalid";
+  readonly error?: EngineError;
+}
+
+/** The steps file as checked against the manifest. */
+export interface TaskCheck {
+  /** Absolute path. */
+  readonly file: string;
+  /** Path relative to the package directory (`<component>-steps.json`). */
+  readonly relative: string;
   /** `verbatim`: present with the recorded length and sha256. */
   readonly state: "verbatim" | "invalid";
   readonly error?: EngineError;
@@ -248,9 +326,11 @@ export interface PackageCheck {
   readonly error?: EngineError;
   readonly manifest?: HandoffManifest;
   readonly copies: readonly CopyCheck[];
+  /** The steps file the manifest lists (none or one). */
+  readonly tasks: readonly TaskCheck[];
   /** Files inside the package that the manifest does not account for. */
   readonly strays: readonly Orphan[];
-  /** True when the manifest is valid and every copy is verbatim. */
+  /** True when the manifest is valid and every copy and task payload is verbatim. */
   readonly valid: boolean;
 }
 
@@ -316,6 +396,24 @@ function checkCopies(dir: string, manifest: HandoffManifest, manifestText: strin
   return { copies };
 }
 
+function checkTasks(dir: string, manifest: HandoffManifest): TaskCheck[] {
+  const stepsFile = manifest.tasks?.stepsFile ?? null;
+  return (stepsFile === null ? [] : [stepsFile]).map((entry) => {
+    const file = join(dir, ...entry.file.split("/"));
+    let bytes: Buffer | null = null;
+    try {
+      if (lstatSync(file).isFile()) bytes = readFileSync(file);
+    } catch {
+      bytes = null;
+    }
+    if (bytes === null) return { file, relative: entry.file, state: "invalid", error: new EngineError(EXIT.INVALID, "validate", "steps file missing; re-run handoff-package", { file }) };
+    if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) {
+      return { file, relative: entry.file, state: "invalid", error: new EngineError(EXIT.INVALID, "validate", "steps file differs from the manifest (sha256 or length); re-run handoff-package", { file }) };
+    }
+    return { file, relative: entry.file, state: "verbatim" };
+  });
+}
+
 /** Checks one engine-named package directory. Returns `null` when it is an orphan (reason given). */
 function checkPackage(dir: string, name: string, order: PackageCheck["order"]): PackageCheck | Orphan {
   const manifestFile = join(dir, MANIFEST_FILE);
@@ -328,7 +426,7 @@ function checkPackage(dir: string, name: string, order: PackageCheck["order"]): 
   if (!isFile) return { path: dir, reason: `package directory without ${MANIFEST_FILE} (an interrupted write)` };
   const text = readFileSync(manifestFile, "utf8");
   if (unsupportedSchemaVersion(text)) return { path: dir, reason: "manifest with an unknown or unsupported schemaVersion" };
-  const base = { dir, name, order, manifestFile, copies: [] as CopyCheck[], strays: [] as Orphan[] };
+  const base = { dir, name, order, manifestFile, copies: [] as CopyCheck[], tasks: [] as TaskCheck[], strays: [] as Orphan[] };
   const result = classify(text, HANDOFF_MANIFEST_SCHEMA, manifestFile);
   if (result.state === "invalid" || result.value === undefined) {
     return { ...base, state: "invalid", changes: [], ...(result.error === undefined ? {} : { error: result.error }), valid: false };
@@ -340,7 +438,8 @@ function checkPackage(dir: string, name: string, order: PackageCheck["order"]): 
   }
   const { copies, pathError } = checkCopies(dir, manifest, text, manifestFile);
   if (pathError !== undefined) return { ...base, state: "invalid", changes: [], error: pathError, manifest, valid: false };
-  const expected = new Set([MANIFEST_FILE, ...manifest.files.map((entry) => `${COPIES_DIR}/${entry.path}`)]);
+  const tasks = checkTasks(dir, manifest);
+  const expected = new Set([MANIFEST_FILE, ...manifest.files.map((entry) => `${COPIES_DIR}/${entry.path}`), ...tasks.map((task) => task.relative)]);
   const present: string[] = [];
   listFiles(dir, "", present);
   const strays = present.filter((relative) => !expected.has(relative)).map((relative) => ({ path: join(dir, ...relative.split("/")), reason: "file not listed in the package manifest" }));
@@ -351,8 +450,9 @@ function checkPackage(dir: string, name: string, order: PackageCheck["order"]): 
     changes: result.changes,
     manifest,
     copies,
+    tasks,
     strays,
-    valid: copies.every((copy) => copy.state === "verbatim"),
+    valid: copies.every((copy) => copy.state === "verbatim") && tasks.every((task) => task.state === "verbatim"),
   };
 }
 

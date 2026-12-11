@@ -15,6 +15,7 @@ Every structured file release-radar creates or reads has **exactly one canonical
 | snapshots | `.release-radar/snapshots/<timestamp>.json` of the workspace | engine | yes |
 | handoff manifests | `.release-radar/handoff/<package>/manifest.json` of the workspace | engine | yes |
 | handoff copies | `.release-radar/handoff/<package>/files/**` | engine | **never** — checked against the manifest |
+| handoff steps file | `.release-radar/handoff/<package>/<component>-steps.json` (only when `handoff.tasks` is declared) | engine | **never** — checked against the manifest |
 | workspace index | the per-user file the skill passes (`${CLAUDE_PLUGIN_DATA}/workspace-index.json`) | per user | yes |
 
 In a **single-repo project** the member's clone is the workspace repository, so its `component.json` and checklist are workspace-repo files and are rewritten without `--include-members`.
@@ -96,6 +97,13 @@ stages                         { <stage>: <entry> | null }  — every workspace 
   handoff?                     handoff stages only
     settingsFiles[] SORTED     paths relative to the component root
     beforePromote?
+    tasks?
+      destinationTag           next-version | git-tag | source-tag
+      variables?               { <name>: literal } (keys sorted)
+      shared[]?   ORDERED, identity name     { name, payload }
+      perTarget[] ORDERED, identity name     { name, payload }
+      targets[]   ORDERED, identity target   { target, values { <name>: literal } (keys sorted) }
+      payload                  any JSON object; object keys sorted recursively
   verification?
     timeoutSeconds
     checks[]    SORTED by name, identity name
@@ -147,7 +155,7 @@ receivingOwner
 promotedCommit
 complete
 blocking[]      SORTED
-image                          null, or { sourceStage, reference, repository, tag, digest, targets[] SORTED }
+image                          null, or { sourceStage, reference, repository, tag, digest, targets[] SORTED, commitProof? }
 files[]         SORTED by path, identity path
   path, sourceCommit, sha256, bytes
 settingsDiff
@@ -160,7 +168,18 @@ settingsDiff
 beforePromote
   workspace, component
 literalSecretWarnings[] SORTED by file  { file, key }
+warnings[]?     SORTED
+tasks?                         only when handoff.tasks is declared
+  destinationTag { rule, value, source, derivedFrom }
+  stepsFile                    null, or { file, sha256, bytes }
+  steps[]       ORDERED        { name, target }
 ```
+
+`commitProof`, `warnings` and `tasks` are additive (engine 0.2.0); manifests written before them stay valid and canonical.
+
+### Handoff steps file (`.release-radar/handoff/<package>/<component>-steps.json`)
+
+A plain JSON **array** of the rendered task payloads in execution order (no wrapper object, no labels — the manifest's `tasks.steps[]` labels each element). Canonical: two-space indentation, object keys sorted recursively, array order kept, trailing newline. `format --check` reports it as kind `handoff-steps` and never rewrites it.
 
 The package layout and the meaning of every field are in `promote/references/handoff-package.md`.
 
@@ -234,8 +253,9 @@ Nothing else is ever deleted or moved.
 These are validated but never re-formatted or deleted:
 
 - **(a) Verbatim handoff copies** (`handoff/<package>/files/**`). They must stay byte-identical to the promoted commit. `format --check` checks each one's existence, byte length and sha256 against the manifest; a mismatch is `invalid` with "copy differs from <commit>" (a missing one: "copy missing"). The remedy is to run `handoff-package` again.
+- **(a2) The handoff steps file** (`handoff/<package>/<component>-steps.json`). Checked against the manifest the same way; a mismatch is `invalid` with "steps file differs from the manifest" (a missing one: "steps file missing"). The remedy is to run `handoff-package` again.
 - **(b) An external repos file.** It is reported as "externally owned — not re-formatted".
-- **(c) Any `component.json` or checklist read at a commit** (through `git show` by `settings-diff`, `handoff-package`, `change-risk` or `promote`). History is never rewritten. A non-canonical file at a commit is used and reported as "non-canonical at <sha>"; an invalid one is exit 24 ("<file> invalid at <sha>: <location>"), and for `change-risk` a blocking finding.
+- **(c) Any `component.json` or checklist read at a commit** (through `git show` by `settings-diff`, `change-risk` or `promote`; `handoff-package` uses the current `component.json` and reads only the settings files at the commit). History is never rewritten. A non-canonical file at a commit is used and reported as "non-canonical at <sha>"; an invalid one is exit 24 ("<file> invalid at <sha>: <location>"), and for `change-risk` a blocking finding.
 
 ## Gitignore (workspace repository)
 

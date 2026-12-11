@@ -227,10 +227,76 @@ All values are non-empty strings. The adapter block for each adapter used must e
 
 | Pos. | Key | Type | Required | Meaning |
 |---|---|---|---|---|
-| 1 | `settingsFiles` | array of relative paths, **sorted**, ≥ 1 | always | The settings files that travel to the receiving team, relative to the component root (`<clone>[/<repoSubdir>]`). They are read **at the promoted commit** and copied verbatim into the package. A path missing at that commit is a blocking finding (the package is written incomplete, exit 23), not a config error. |
+| 1 | `settingsFiles` | array of relative paths, **sorted**, ≥ 1 | always | The settings files that travel to the receiving team, relative to the component root (`<clone>[/<repoSubdir>]`). Their bytes are read **at the promoted commit** and copied verbatim into the package. A path missing at that commit is a blocking finding (the package is written incomplete, exit 23), not a config error. |
 | 2 | `beforePromote` | non-empty string | optional | The component's own pointer for this stage, shown together with the workspace's `beforePromote` (neither overrides the other). |
+| 3 | `tasks` | object | optional | The receiving team's deployment pipeline payloads, rendered into the package's steps file. See [Handoff deployment tasks](#handoff-deployment-tasks). |
 
-The **image reference** is not configured: `handoff-package` reads it live from the upstream stage (repository, tag and digest when known). The package layout is in `promote/references/handoff-package.md`.
+The **image reference** is not configured: `handoff-package` reads it live from the upstream stage (repository, tag and digest when known). The whole handoff declaration is read from the **current** `component.json`, not from the file at the promoted commit. The package layout is in `promote/references/handoff-package.md`.
+
+#### Handoff deployment tasks
+
+`handoff.tasks` describes the payloads another team's pipelines take to deploy this component — typically one shared step (e.g. copy the repository) and, per target (e.g. per region), copy image, set image and set configuration. The engine renders them for the release into ONE steps file, `<component>-steps.json`: a plain JSON array in execution order (shared tasks first, then every perTarget task for each `targets[]` entry in turn). The organisation-specific field names live here, as templates; the engine knows none of them. Keys in order:
+
+| Pos. | Key | Type | Required | Meaning |
+|---|---|---|---|---|
+| 1 | `destinationTag` | `next-version` \| `git-tag` \| `source-tag` | always | How `{destination.tag}` is determined. `source-tag`: keep the upstream image's tag (images tagged by commit sha in every stage). `git-tag`: the one git tag on the promoted commit, the stage's git-tag prefix stripped — requires the stage's effective tag convention to be `git-tag`. `next-version`: the highest version-like tag the stage's targets run now, plus one on the last number — a suggestion the skill confirms; refused when the stage's convention is `sha` (use `source-tag`). The operator can always override with `--destination-tag`. |
+| 2 | `variables` | object of literal strings, keys sorted | optional | Values shared by every task: `{var.<name>}`. Names match `^[A-Za-z][A-Za-z0-9_]{0,62}$`; values are **literal** (no `{` or `}` — placeholders belong in the payload). |
+| 3 | `shared` | array, **ordered**, identity `name`, ≥ 1 | optional | `{ name, payload }` tasks rendered once, before the per-target tasks. `{target}` is not available here. |
+| 4 | `perTarget` | array, **ordered**, identity `name`, ≥ 1 | always | `{ name, payload }` tasks rendered once per `targets[]` entry, in this order. |
+| 5 | `targets` | array, **ordered**, identity `target`, ≥ 1 | always | `{ target, values }`: **every** target of the stage exactly once, in rendering order (e.g. the primary region first). `values` are that target's literal variables (`{var.<name>}`); a value must not reuse the name of a shared variable. |
+
+A task `name` follows the name rule; a `payload` is any non-empty JSON object (numbers, booleans and nested objects are kept as they are). Every **string** value in a payload is a template: literal text plus `{…}` tokens from this closed set — `{component}`, `{commit.sha}`, `{commit.shortSha}`, `{source.reference}`, `{source.registry}`, `{source.registryName}`, `{source.repository}`, `{source.tag}`, `{source.digest}`, `{destination.tag}`, `{target}` (perTarget only) and `{var.<name>}`. Their values are listed in `promote/references/handoff-package.md` ("Placeholders"). Validation (exit 24, at the offending key) rejects an unknown token, an unmatched `{` or `}`, `{target}` in a shared task, a `{var.<name>}` that is not defined for some target, a target that is not a stage target or a stage target with no entry, a duplicate task name across `shared` and `perTarget`, an empty payload, and a value that shadows a shared variable.
+
+Example (two regions; values are placeholders):
+
+```json
+"tasks": {
+  "destinationTag": "source-tag",
+  "variables": {
+    "project": "Acme",
+    "repo": "acme-api",
+    "sourceRegistry": "acmeqa"
+  },
+  "shared": [
+    {
+      "name": "copy-repo",
+      "payload": { "project": "{var.project}", "repo": "{var.repo}", "destinationrepo": "{var.repo}_prod" }
+    }
+  ],
+  "perTarget": [
+    {
+      "name": "copy-image",
+      "payload": {
+        "sourceacr": "{var.sourceRegistry}",
+        "destinationacr": "{var.destinationRegistry}",
+        "imagerepo": "{source.repository}",
+        "sourceimagetag": "{source.tag}",
+        "destinationimagetag": "{destination.tag}"
+      }
+    },
+    {
+      "name": "set-image",
+      "payload": {
+        "appname": "{var.appName}",
+        "appimagetag": "{var.destinationLoginServer}/{source.repository}:{destination.tag}",
+        "configpath": "{var.configPath}"
+      }
+    }
+  ],
+  "targets": [
+    {
+      "target": "api-west",
+      "values": { "appName": "acme-api-west", "configPath": "configuration/acme-api/", "destinationLoginServer": "acmewest.azurecr.io", "destinationRegistry": "acmewest" }
+    },
+    {
+      "target": "api-north",
+      "values": { "appName": "acme-api-north", "configPath": "configuration/north/", "destinationLoginServer": "acmenorth.azurecr.io", "destinationRegistry": "acmenorth" }
+    }
+  ]
+}
+```
+
+This renders five steps: `copy-repo`, then `copy-image` and `set-image` for `api-west`, then the same two for `api-north`. (Canonical files put every object key on its own line and sort the keys of `variables`, `values` and every payload; the example is compacted for reading.)
 
 ### Verification
 

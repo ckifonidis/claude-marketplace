@@ -51,7 +51,7 @@ test("50/86: a status run writes one canonical snapshot holding the full JSON re
   const snapshot = JSON.parse(raw);
   assert.deepEqual(Object.keys(snapshot), ["schemaVersion", "engineVersion", "time", "exitCode", "fingerprint", "components", "members", "report"]);
   assert.equal(snapshot.schemaVersion, 1);
-  assert.equal(snapshot.engineVersion, "0.1.0");
+  assert.equal(snapshot.engineVersion, "0.2.0");
   assert.equal(snapshot.time, r.json.generatedAt);
   assert.equal(snapshot.exitCode, 0);
   assert.deepEqual(snapshot.components, ["acme-api", "acme-worker"]);

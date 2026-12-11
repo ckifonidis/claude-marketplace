@@ -334,3 +334,20 @@ export function showFileBytesAtCommit(clone, sha, path, timeoutMs) {
         return { status: "git-error", detail: failureDetail(`cat-file blob ${spec}`, shown) };
     return { status: "ok", bytes: shown.bytes };
 }
+/**
+ * The local tags whose name starts with `prefix` and that point at the FULL commit sha `sha`
+ * (annotated tags are peeled), sorted; read-only. Tags that exist only on the remote are not seen.
+ */
+export function tagsPointingAt(clone, sha, prefix, timeoutMs) {
+    assertTimeout(timeoutMs);
+    if (!existsSync(clone))
+        return { error: `${clone} does not exist` };
+    const result = runGit(clone, ["tag", "--points-at", sha, "--list", `${prefix}*`], timeoutMs);
+    if (!result.ok)
+        return { error: failureDetail(`git tag --points-at ${sha}`, result) };
+    return result.stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith(prefix) && line !== "")
+        .sort();
+}

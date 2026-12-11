@@ -21,8 +21,9 @@
  *    `import()` only when this command is dispatched, so no other command even loads it.
  * - `settings-diff --workspace <path> <component> --from <stage|local|sha> --to <stage|sha>
  *    [--stage <name>] [--json]` (read-only; values are never printed)
- * - `handoff-package --workspace <path> <component> --stage <handoff stage> --commit <sha> [--json]`
- *    (writes only its own package directory under the workspace's `.release-radar/handoff/`)
+ * - `handoff-package --workspace <path> <component> --stage <handoff stage> --commit <sha>
+ *    [--destination-tag <tag>] [--json]` (writes only its own package directory under the
+ *    workspace's `.release-radar/handoff/`, deployment task payloads included)
  * - `format [--check] (--workspace <path> [--include-members] [--index <file>] | --index <file>) [--json]`
  *    (`--check` is read-only; without it, the local maintenance of spec section N; `--index` alone
  *    is the index-only mode)
@@ -65,7 +66,7 @@ const USAGE = [
     "  pipeline-preview --workspace <path> <component> --stage <name> [--target <name>] [--action <name>] [--select <parameter>=<value>]... [--json]",
     "  run-pipeline --workspace <path> <component> --stage <name> [--target <name>] [--action <name>] [--select <parameter>=<value>]... --confirm <token> [--follow] [--json]",
     "  settings-diff --workspace <path> <component> --from <stage|local|sha> --to <stage|sha> [--stage <name>] [--json]",
-    "  handoff-package --workspace <path> <component> --stage <handoff stage> --commit <sha> [--json]",
+    "  handoff-package --workspace <path> <component> --stage <handoff stage> --commit <sha> [--destination-tag <tag>] [--json]",
     "  format [--check] --workspace <path> [--include-members] [--index <file>] [--json]",
     "  format [--check] --index <file> [--json]",
     "  snapshot-info --workspace <path> <component> [--json]",
@@ -113,7 +114,7 @@ const SPECS = {
     "pipeline-preview": { flags: { workspace: VALUE, stage: VALUE, target: VALUE, action: VALUE, select: REPEATABLE, json: BOOL }, maxPositionals: 1 },
     "run-pipeline": { flags: { workspace: VALUE, stage: VALUE, target: VALUE, action: VALUE, select: REPEATABLE, confirm: VALUE, follow: BOOL, json: BOOL }, maxPositionals: 1 },
     "settings-diff": { flags: { workspace: VALUE, from: VALUE, to: VALUE, stage: VALUE, json: BOOL }, maxPositionals: 1 },
-    "handoff-package": { flags: { workspace: VALUE, stage: VALUE, commit: VALUE, json: BOOL }, maxPositionals: 1 },
+    "handoff-package": { flags: { workspace: VALUE, stage: VALUE, commit: VALUE, "destination-tag": VALUE, json: BOOL }, maxPositionals: 1 },
     format: { flags: { workspace: VALUE, check: BOOL, "include-members": BOOL, index: VALUE, json: BOOL }, maxPositionals: 0 },
     "snapshot-info": { flags: { workspace: VALUE, json: BOOL }, maxPositionals: 1 },
     "checklist-check": { flags: { workspace: VALUE, commit: VALUE, json: BOOL }, maxPositionals: 1 },
@@ -214,7 +215,7 @@ async function dispatch(command, argv, context) {
                 throw argumentError("handoff-package needs a component name");
             const stage = requireValue(args, command, "stage", "handoff stage");
             const commit = requireValue(args, command, "commit", "sha");
-            return runHandoffPackage({ workspace, component, stage, commit, json }, context);
+            return runHandoffPackage({ workspace, component, stage, commit, destinationTag: args.values.get("destination-tag") ?? null, json }, context);
         }
         case "format": {
             const workspace = args.values.get("workspace") ?? null;

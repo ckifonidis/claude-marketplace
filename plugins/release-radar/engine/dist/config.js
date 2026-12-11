@@ -86,6 +86,17 @@
  *   handoff?                     only on handoff stages
  *     settingsFiles[] SORTED     paths relative to the component root
  *     beforePromote?
+ *     tasks?                     deployment task payloads the receiving team's pipelines take
+ *       destinationTag           next-version | git-tag | source-tag (git-tag needs the stage's
+ *                                effective convention to be git-tag; next-version refuses a sha
+ *                                convention; source-tag keeps the upstream image's tag)
+ *       variables?               { <name>: literal } shared by every task (keys sorted)
+ *       shared[]?   ORDERED, identity name   { name, payload } rendered once, first
+ *       perTarget[] ORDERED, identity name   { name, payload } rendered once per targets[] entry
+ *       targets[]   ORDERED, identity target { target, values { <name>: literal } }: EVERY
+ *                                target of the stage, once; values never shadow a shared variable
+ *       payload                  any non-empty JSON object; string values may use
+ *                                TASK_PLACEHOLDERS, {target} (perTarget only) and {var.<name>}
  *   verification?
  *     timeoutSeconds             applies to every check that sets none (documented semantics)
  *     checks[]    SORTED by name, identity name
@@ -143,6 +154,28 @@ export const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 export const PARAMETER_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 /** The JSON path subset used by `extract`: `$`, then `.key` and `[index]` steps. */
 export const JSON_PATH_PATTERN = /^\$(?:\.[A-Za-z_$][A-Za-z0-9_$-]*|\[(?:0|[1-9][0-9]*)\])*$/;
+/** Names of handoff task variables (`{var.<name>}`). */
+export const TASK_VARIABLE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
+/**
+ * The placeholders a handoff task payload may use, besides {@link TARGET_PLACEHOLDER} (perTarget
+ * tasks only) and `{var.<name>}`. `{source.*}` describe the image the stage BEFORE the handoff stage
+ * runs (read live); `{destination.tag}` is the tag the handoff stage receives.
+ */
+export const TASK_PLACEHOLDERS = [
+    "{component}",
+    "{commit.sha}",
+    "{commit.shortSha}",
+    "{source.reference}",
+    "{source.registry}",
+    "{source.registryName}",
+    "{source.repository}",
+    "{source.tag}",
+    "{source.digest}",
+    "{destination.tag}",
+];
+/** The target placeholder of perTarget task payloads. */
+export const TARGET_PLACEHOLDER = "{target}";
+const VARIABLE_PREFIX = "{var.";
 const NAME = t.string({ pattern: NAME_PATTERN });
 const TEXT = t.string({ minLength: 1 });
 const POSITIVE = t.integer({ positive: true });
@@ -314,11 +347,22 @@ const CHECK = t.oneOf("type", {
         t.optional("timeoutSeconds", POSITIVE),
     ]),
 });
+const HANDOFF_TASK = t.object([t.required("name", NAME), t.required("payload", t.json())]);
+const TASK_VALUES = t.record(TEXT, { keyPattern: TASK_VARIABLE_PATTERN });
+/** Deployment task payloads rendered into a handoff package (the receiving team's pipeline input). */
+const HANDOFF_TASKS = t.object([
+    t.required("destinationTag", t.enum(["next-version", "git-tag", "source-tag"])),
+    t.optional("variables", TASK_VALUES),
+    t.optional("shared", t.array(HANDOFF_TASK, { order: "ordered", identity: "name", minItems: 1 })),
+    t.required("perTarget", t.array(HANDOFF_TASK, { order: "ordered", identity: "name", minItems: 1 })),
+    t.required("targets", t.array(t.object([t.required("target", NAME), t.required("values", TASK_VALUES)]), { order: "ordered", identity: "target", minItems: 1 })),
+]);
 const STAGE_ENTRY = t.object([
     t.required("targets", t.array(TARGET, { order: { sorted: "name" }, identity: "name", minItems: 1 })),
     t.optional("handoff", t.object([
         t.required("settingsFiles", t.array(TEXT, { order: { sorted: "$value" }, minItems: 1 })),
         t.optional("beforePromote", TEXT),
+        t.optional("tasks", HANDOFF_TASKS),
     ])),
     t.optional("verification", t.object([
         t.required("timeoutSeconds", POSITIVE),
@@ -450,6 +494,130 @@ export function templatePlaceholders(value) {
         index = end + 1;
     }
     return { placeholders: found };
+}
+/** Every `{…}` token of a task template string, or a message for the first unmatched brace. */
+export function taskTemplateTokens(value) {
+    const tokens = [];
+    let index = 0;
+    while (index < value.length) {
+        const open = value.indexOf("{", index);
+        const close = value.indexOf("}", index);
+        if (open < 0) {
+            if (close >= 0)
+                return { problem: `unmatched "}" in ${JSON.stringify(value)}` };
+            break;
+        }
+        if (close >= 0 && close < open)
+            return { problem: `unmatched "}" in ${JSON.stringify(value)}` };
+        const end = value.indexOf("}", open);
+        const nested = value.indexOf("{", open + 1);
+        if (end < 0 || (nested >= 0 && nested < end))
+            return { problem: `unmatched "{" in ${JSON.stringify(value)}` };
+        tokens.push(value.slice(open, end + 1));
+        index = end + 1;
+    }
+    return { tokens };
+}
+/** The variable name of a `{var.<name>}` token, or `null` when the token is not one. */
+export function taskVariableOf(token) {
+    if (!token.startsWith(VARIABLE_PREFIX) || !token.endsWith("}"))
+        return null;
+    const name = token.slice(VARIABLE_PREFIX.length, -1);
+    return TASK_VARIABLE_PATTERN.test(name) ? name : null;
+}
+/** Calls `visit` for every string VALUE (keys are never templates) of a JSON value, with its pointer. */
+export function forEachTaskString(value, pointer, visit) {
+    if (typeof value === "string")
+        visit(value, pointer);
+    else if (Array.isArray(value))
+        value.forEach((item, index) => forEachTaskString(item, childPointer(pointer, index), visit));
+    else if (value !== null && typeof value === "object") {
+        for (const [key, item] of Object.entries(value))
+            forEachTaskString(item, childPointer(pointer, key), visit);
+    }
+}
+function under(pointer, ...tokens) {
+    return tokens.reduce((at, token) => childPointer(at, token), pointer);
+}
+function checkTaskPayload(file, at, payload, perTarget, variables, target) {
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length === 0) {
+        fail(file, at, "a task payload must be a non-empty JSON object");
+    }
+    forEachTaskString(payload, at, (text, pointer) => {
+        const found = taskTemplateTokens(text);
+        if ("problem" in found)
+            fail(file, pointer, found.problem);
+        for (const token of found.tokens) {
+            if (TASK_PLACEHOLDERS.includes(token))
+                continue;
+            if (token === TARGET_PLACEHOLDER) {
+                if (perTarget)
+                    continue;
+                fail(file, pointer, `${token} is only available in perTarget tasks (a shared task is rendered once)`);
+            }
+            const variable = taskVariableOf(token);
+            if (variable !== null) {
+                if (variables.has(variable))
+                    continue;
+                fail(file, pointer, target === null ? `${token} is not a shared variable (declare it in variables)` : `${token} is not defined for target "${target}" (declare it in variables or in that target's values)`);
+            }
+            fail(file, pointer, `unknown placeholder ${token} (allowed: ${TASK_PLACEHOLDERS.join(", ")}, ${TARGET_PLACEHOLDER} in perTarget tasks, {var.<name>})`);
+        }
+    });
+}
+function checkTaskValues(file, at, values) {
+    for (const [name, value] of Object.entries(values)) {
+        if (value.includes("{") || value.includes("}"))
+            fail(file, under(at, name), "variable values are literal: placeholders belong in the payload");
+    }
+}
+/**
+ * The deployment-task rules the schema cannot express: the destination-tag rule against the
+ * stage's effective tag convention, unique task names, `targets[]` naming EVERY target of the
+ * stage exactly once (none is skipped silently), values never shadowing a shared variable, and
+ * every payload template resolvable for every target.
+ */
+function checkHandoffTasks(file, at, tasks, stageName, targetNames, convention) {
+    if (tasks.destinationTag === "git-tag" && convention.type !== "git-tag") {
+        fail(file, under(at, "destinationTag"), `"git-tag" takes the tag prefix from the stage's git-tag convention, but the effective tag convention of stage "${stageName}" is "${convention.type}" (use "next-version", or declare a git-tag convention)`);
+    }
+    if (tasks.destinationTag === "next-version" && convention.type === "sha") {
+        fail(file, under(at, "destinationTag"), `"next-version" continues a version-like tag, but stage "${stageName}" tags images with commit shas (tag convention "sha"): use "source-tag" to keep the upstream sha tag`);
+    }
+    const names = new Map();
+    for (const [key, list] of [["shared", tasks.shared ?? []], ["perTarget", tasks.perTarget]]) {
+        list.forEach((task, index) => {
+            const first = names.get(task.name);
+            if (first !== undefined)
+                fail(file, under(at, key, index, "name"), `duplicate task name "${task.name}" (first at ${first})`);
+            names.set(task.name, under(at, key, index, "name"));
+        });
+    }
+    const declared = new Set(targetNames);
+    tasks.targets.forEach((entry, index) => {
+        if (!declared.has(entry.target))
+            fail(file, under(at, "targets", index, "target"), `"${entry.target}" is not a target of stage "${stageName}" (targets: ${targetNames.join(", ")})`);
+    });
+    const listed = new Set(tasks.targets.map((entry) => entry.target));
+    for (const name of targetNames) {
+        if (!listed.has(name))
+            fail(file, under(at, "targets"), `target "${name}" of stage "${stageName}" has no entry: list every target of the stage, so none is skipped silently`);
+    }
+    const shared = new Set(Object.keys(tasks.variables ?? {}));
+    checkTaskValues(file, under(at, "variables"), tasks.variables ?? {});
+    tasks.targets.forEach((entry, index) => {
+        checkTaskValues(file, under(at, "targets", index, "values"), entry.values);
+        for (const key of Object.keys(entry.values)) {
+            if (shared.has(key))
+                fail(file, under(at, "targets", index, "values", key), `"${key}" is also a shared variable: a target value must not shadow it`);
+        }
+    });
+    (tasks.shared ?? []).forEach((task, index) => checkTaskPayload(file, under(at, "shared", index, "payload"), task.payload, false, shared, null));
+    tasks.perTarget.forEach((task, index) => {
+        for (const entry of tasks.targets) {
+            checkTaskPayload(file, under(at, "perTarget", index, "payload"), task.payload, true, new Set([...shared, ...Object.keys(entry.values)]), entry.target);
+        }
+    });
 }
 // ---------------------------------------------------------------------------
 // Workspace rules
@@ -667,6 +835,10 @@ export function checkComponent(component, workspace, memberName, file, workspace
                 if (problem !== null)
                     fail(file, pointerOf("stages", stage.name, "handoff", "settingsFiles", index), `settings file path ${problem}`);
             });
+            if (entry.handoff.tasks !== undefined) {
+                const { convention } = effectiveTagConvention(workspace, component, stage.name);
+                checkHandoffTasks(file, pointerOf("stages", stage.name, "handoff", "tasks"), entry.handoff.tasks, stage.name, entry.targets.map((target) => target.name), convention);
+            }
         }
         if (entry.verification !== undefined) {
             checkVerification(file, childPointer(at, "verification"), entry.verification, new Set(entry.targets.map((target) => target.name)));

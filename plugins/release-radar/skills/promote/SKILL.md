@@ -45,7 +45,7 @@ node "${CLAUDE_PLUGIN_ROOT}/engine/dist/cli.js" status --workspace "<workspace.j
 node "${CLAUDE_PLUGIN_ROOT}/engine/dist/cli.js" verify --workspace "<workspace.json path>" <component> --stage <stage> --target <target> --expect <built sha|tag> [--check <name>,...] --json
 node "${CLAUDE_PLUGIN_ROOT}/engine/dist/cli.js" settings-diff --workspace "<workspace.json path>" <component> --from <upstream stage> --to <stage> --json
 node "${CLAUDE_PLUGIN_ROOT}/engine/dist/cli.js" checklist-check --workspace "<workspace.json path>" <component> --commit <full sha> --json
-node "${CLAUDE_PLUGIN_ROOT}/engine/dist/cli.js" handoff-package --workspace "<workspace.json path>" <component> --stage <stage> --commit <full sha> --json
+node "${CLAUDE_PLUGIN_ROOT}/engine/dist/cli.js" handoff-package --workspace "<workspace.json path>" <component> --stage <stage> --commit <full sha> [--destination-tag <tag>] --json
 ```
 
 - Only read-only commands are pre-allowed. **`run-pipeline`, `handoff-package`, `format` without `--check`, and `workspace-index register|unregister` always raise Claude Code's permission prompt.** For `run-pipeline` that prompt is a **second gate** after the user's confirmation: tell the user it is coming, and stop if they deny it. Never suggest adding any of them to an allow list.
@@ -76,8 +76,8 @@ The arguments above are prose for you to interpret. They are never pasted into a
 3. **The preview is shown verbatim** and the confirmation refers to it. A confirmation given before the preview, an ambiguous answer, silence or a blanket "go ahead with everything" is not a confirmation.
 4. **Ownership and mode are absolute.** Another team's stage, a `handoff`, `manual` or `none` stage is never triggered. No acknowledgement or override changes that.
 5. **Never auto-retry.** No outcome — refusal, rejection, unknown outcome, failed run — leads to another run without a new preview and a new confirmation. After an unknown outcome, never queue again in this invocation.
-6. **Never approve, reject or cancel** anything, and never edit `workspace.json`, `component.json`, a checklist, a settings file or a pipeline definition.
-7. **Names only.** Never echo a PAT, header value, secret or settings value, and never print the content of a handoff file. Keys, JSON pointers, secret-reference names, file paths, sizes and shas are the most detail allowed.
+6. **Never approve, reject or cancel** anything, and never edit `workspace.json`, `component.json`, a checklist, a settings file or a pipeline definition. Configuration changes (e.g. declaring a stage's deployment tasks) are offered as the `deployment-status` skill's workflows, never done here.
+7. **Names only.** Never echo a PAT, header value, secret or settings value, and never print the content of a settings file or its handoff copy. The handoff **steps file** is the exception: it holds pipeline parameters from `component.json` (never settings values or credentials) and may be shown. Keys, JSON pointers, secret-reference names, file paths, sizes and shas are the most detail allowed.
 8. **Never invent** a component, stage, target, pipeline, parameter, action, value or commit. When something cannot be determined, stop and say why.
 </hard_rules>
 
@@ -100,7 +100,7 @@ Several matches: list them and ask. None: say so, and point to the `deployment-s
 - `non-canonical` member-repository files: list them, ask **once** for this run, then `format --include-members` on an explicit yes; on no, stop.
 - `invalid` (exit 24): stop and show each file with its exact location.
 
-The `component.json` the promotion will use is read **at the promoted commit** by the engine (the preview's `config` line on the run path; `handoff-package` on the package path), and so is the component checklist (`checklist-check --commit <full sha>` in the change-risk review). Non-canonical there is used and reported "non-canonical at <sha>" — offer, never run automatically, to re-format the working-tree copy. Invalid there (`component.json`, or a checklist `checklist-check` reports `invalid` with exit 24) refuses the promotion until the file is fixed.
+The `component.json` the promotion will use is read **at the promoted commit** by the engine on the run path (the preview's `config` line) — on the package path `handoff-package` takes the stage declaration from the **current** `component.json` and reads only the settings files at the commit — and the component checklist is read at the commit too (`checklist-check --commit <full sha>` in the change-risk review). Non-canonical there is used and reported "non-canonical at <sha>" — offer, never run automatically, to re-format the working-tree copy. Invalid there (`component.json`, or a checklist `checklist-check` reports `invalid` with exit 24) refuses the promotion until the file is fixed.
 </step>
 
 <step name="3_resolve_arguments">
@@ -146,10 +146,11 @@ The engine enforces the same rule (exit 26 before any request), but the skill re
 **6. Package path** — follow `workflows/assemble-handoff.md`; the package is described in `references/handoff-package.md`. In short:
 
 1. **Refresh.** Run `status` for the component, then the change-risk review from the stage before the handoff stage into it (it includes the key-level settings diffs).
-2. **Settle the promoted commit** — normally what the upstream stage runs, from that fresh `status` — and confirm it with the user (short sha, subject, which stage runs it). An inconsistent or unresolved upstream stops here.
-3. **Write the package.** Run `handoff-package --commit <full sha>` (a permission prompt follows; it writes only the package directory in the workspace repository).
-4. **Report**: the package directory, `complete` or not, the image reference and digest (or "digest unknown"), each copied file by path and size, the settings-diff summary (keys and secret-reference names only), each literal-secret warning **by key name**, the change-risk verdict and findings, the `beforePromote` pointer(s), and the receiving owner. **Exit 23 means the package is incomplete**: list the blocking findings and say plainly that it must not be handed over as complete.
-5. **Never print file contents**, never send the package anywhere, never trigger anything. Handing it over is the user's action.
+2. **Settle the promoted commit** — normally what the upstream stage runs, from that fresh `status` — and confirm it with the user (short sha, subject, which stage runs it). An inconsistent or unresolved upstream stops here — except an upstream stage with tag convention `none`, where the user's confirmed commit is recorded as unproven.
+3. **Deployment tasks.** When the stage has no `handoff.tasks` and the receiving team deploys through pipelines that take payloads, offer the `deployment-status` skill's `workflows/configure-handoff-tasks.md` (that skill writes the configuration, after the user confirms; this one never does), then continue here. When the rule is `next-version`, the destination tag is a suggestion: confirm it, or pass the user's tag with `--destination-tag`.
+4. **Write the package.** Run `handoff-package --commit <full sha>` (a permission prompt follows; it writes only the package directory in the workspace repository).
+5. **Report**: the package directory, `complete` or not, the image reference and digest (or "digest unknown") and whether its commit is proven, the destination tag and the steps file with its numbered steps (when tasks are declared), every warning, each copied file by path and size, the settings-diff summary (keys and secret-reference names only), each literal-secret warning **by key name**, the change-risk verdict and findings, the `beforePromote` pointer(s), and the receiving owner. **Exit 23 means the package is incomplete**: list the blocking findings and say plainly that it must not be handed over as complete.
+6. **Never print settings-file contents**, never send the package anywhere, never trigger anything. Handing it over is the user's action.
 </step>
 
 </process>

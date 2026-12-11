@@ -56,7 +56,7 @@ Unavailable is a reported state, never a silent omission: `status` lists unavail
 |---|---|---|---|
 | `deployment-status` (`status`, `verify`, `pipeline-runs`, `snapshot-info`'s current fingerprint) | the **working tree** of the mapped clone | refused (29) until `format` re-formats it — in a member repository only after the user confirms (`--include-members`) | exit 24 |
 | `change-risk` | **at the promoted commit**, read with `git show` (`settings-diff` reads `component.json`; `checklist-check` reads the component checklist) | used as is and reported "non-canonical at <sha>"; the skill may offer to re-format the working-tree copy | a **blocking finding** ("<file> invalid at <sha>: <location>"); the verdict cannot be *safe to promote* |
-| `promote` | **at the promoted commit** (the preview's config line on the run path, `handoff-package` on the package path, and the change-risk review before both) | used and reported | the promotion is refused until the file is fixed |
+| `promote` | **at the promoted commit** on the run path (the preview's config line) and in the change-risk review; on the package path `handoff-package` uses the **current** file for the stage declaration and reads only the settings files at the commit | used and reported | the promotion is refused until the file is fixed |
 
 When the working-tree and promoted-commit versions differ, the reports say so and name the differing keys (JSON pointers, compared in canonical form, so pure re-formatting is no difference). A file read at a commit is **never** rewritten: history is never touched.
 

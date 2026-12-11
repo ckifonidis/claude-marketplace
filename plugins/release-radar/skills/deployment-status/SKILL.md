@@ -192,6 +192,7 @@ The answer is given in the conversation. If the user wants a report file, point 
 - [references/file-formats.md](references/file-formats.md) — canonical form, `format` states and cleanup, files never rewritten.
 - [workflows/init-workspace.md](workflows/init-workspace.md) — create the workspace, repos file and gitignore lines.
 - [workflows/init-component.md](workflows/init-component.md) — create a member's `component.json` from `discover`, Azure DevOps reads and user answers.
+- [workflows/configure-handoff-tasks.md](workflows/configure-handoff-tasks.md) — declare or change a handoff stage's deployment steps (`handoff.tasks`) from example payloads the user pastes.
 </references>
 
 <success_criteria>

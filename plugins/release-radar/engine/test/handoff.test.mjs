@@ -40,8 +40,10 @@ test("64/35/82a: the package — canonical manifest, verbatim copies with matchi
   const manifest = JSON.parse(text);
   assert.deepEqual(Object.keys(manifest), [
     "schemaVersion", "engineVersion", "createdAt", "component", "stage", "receivingOwner", "promotedCommit", "complete",
-    "blocking", "image", "files", "settingsDiff", "beforePromote", "literalSecretWarnings",
+    "blocking", "image", "files", "settingsDiff", "beforePromote", "literalSecretWarnings", "warnings",
   ]);
+  assert.deepEqual(manifest.warnings, [], "no task block, no unproven image: nothing to warn about");
+  assert.equal(r.json.tasks, null, "no deployment tasks declared");
   assert.equal(manifest.schemaVersion, 1);
   assert.equal(manifest.component, "acme-api");
   assert.equal(manifest.stage, "stage-3");
@@ -49,7 +51,7 @@ test("64/35/82a: the package — canonical manifest, verbatim copies with matchi
   assert.equal(manifest.promotedCommit, fx.commits.c3, "the short --commit is recorded as the full sha");
   assert.equal(manifest.complete, true);
   assert.deepEqual(manifest.blocking, []);
-  assert.deepEqual(manifest.image, { sourceStage: "stage-2", reference: ref("api", fx.short.c3), repository: "registry.example.com/acme/api", tag: fx.short.c3, digest: "digest unknown", targets: ["api"] });
+  assert.deepEqual(manifest.image, { sourceStage: "stage-2", reference: ref("api", fx.short.c3), repository: "registry.example.com/acme/api", tag: fx.short.c3, digest: "digest unknown", targets: ["api"], commitProof: "tag-resolved" });
   assert.deepEqual(manifest.beforePromote, { workspace: "acme-release-review", component: "acme-api-ops-notes" });
 
   // Verbatim copies: byte-identical to git at the promoted commit, hashes and lengths recorded.
@@ -105,21 +107,22 @@ test("64: the digest is recorded when the upstream source reports one", (t) => {
 
 test("35/64: a settings path missing at the promoted commit is a BLOCKING finding — package written incomplete, exit 23", (t) => {
   const fx = handoffFleet(t);
-  // c2 declares config/legacy.json, which c2 deleted; stage-2 runs c3, not c2.
-  const r = runCli(assert, fx.h, ["handoff-package", ...fx.ws, "acme-api", "--stage", "stage-3", "--commit", fx.commits.c2, "--json"]);
+  // The declaration is the CURRENT component.json (appsettings, extra.env, new.json) — never the one at
+  // the promoted commit (c1 declares only the first two); new.json does not exist at c1; stage-2 runs c3.
+  const r = runCli(assert, fx.h, ["handoff-package", ...fx.ws, "acme-api", "--stage", "stage-3", "--commit", fx.commits.c1, "--json"]);
   assert.equal(r.status, 23, r.out);
   assert.equal(r.phase, "blocking");
   assert.equal(r.json.complete, false);
   assert.deepEqual(r.json.blocking, [
-    `image unknown: upstream stage "stage-2" runs ${fx.short.c3}, not the promoted commit ${fx.short.c2}`,
-    `settings file config/legacy.json does not exist at ${fx.commits.c2}`,
+    `image unknown: upstream stage "stage-2" runs ${fx.short.c3}, not the promoted commit ${fx.short.c1}`,
+    `settings file config/new.json does not exist at ${fx.commits.c1}`,
   ]);
   assert.equal(r.json.image, null);
   assert.match(r.stderr, /the package is INCOMPLETE — 2 blocking finding\(s\); do not hand it over/);
   const manifest = JSON.parse(readFileSync(r.json.package.manifest, "utf8"));
   assert.equal(manifest.complete, false);
-  assert.deepEqual(manifest.files.map((file) => file.path), ["config/appsettings.json", "config/extra.env", "config/new.json"], "the missing file has no copy");
-  assert.ok(!existsSync(join(r.json.package.dir, "files", "config", "legacy.json")));
+  assert.deepEqual(manifest.files.map((file) => file.path), ["config/appsettings.json", "config/extra.env"], "the missing file has no copy");
+  assert.ok(!existsSync(join(r.json.package.dir, "files", "config", "new.json")));
   assertNoValues(assert, r.out, "blocking run");
   // A blocking package is still a valid engine file.
   const check = runCli(assert, fx.h, ["format", "--check", ...fx.ws, "--json"]);

@@ -58,7 +58,7 @@ test("11/12: `where` prints the plugin root derived from the engine's own locati
   const root = /^plugin-root: (.+)$/m.exec(r.stdout)[1];
   assert.ok(existsSync(join(root, ".claude-plugin", "plugin.json")), "the printed root holds .claude-plugin/plugin.json");
   assert.match(r.stdout, /^engine-root: .+\/engine$/m);
-  assert.match(r.stdout, /^engine-version: 0\.1\.0$/m);
+  assert.match(r.stdout, /^engine-version: 0\.2\.0$/m);
   const json = runCli(assert, h, ["where", "--json"]);
   assert.deepEqual(Object.keys(json.json), ["schemaVersion", "pluginRoot", "engineRoot", "engineVersion"]);
   assert.equal(json.json.pluginRoot, root);

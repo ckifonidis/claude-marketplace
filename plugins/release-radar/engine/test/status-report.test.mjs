@@ -153,7 +153,7 @@ test("55: --json is one parseable document with schemaVersion and the documented
     "schemaVersion", "engineVersion", "command", "generatedAt", "workspace", "scope", "stages", "components", "unavailable",
     "fleet", "preflight", "pipelines", "verification", "drift", "missing", "outcome", "snapshot",
   ]);
-  assert.equal(r.json.engineVersion, "0.1.0");
+  assert.equal(r.json.engineVersion, "0.2.0");
   assert.equal(r.json.fleet, null, "the fleet table is --all only");
   const target = r.json.components[0].stages[0].targets[0];
   assert.deepEqual(Object.keys(target), ["name", "adapter", "status", "state", "image", "digest", "lastModified", "commit", "mixed", "rollout", "pipelineMapped", "details", "notes"]);
