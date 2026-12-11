@@ -42,3 +42,35 @@ Consequences (implemented in Phase 9):
    source, so the skill passes the substituted path to the engine explicitly (`--index <path>`); the engine never
    derives it.
 5. `$ARGUMENTS` / positionals are safe to quote in prose; they are still never spliced into a shell line (D15).
+
+## Handoff deployment steps (engine and plugin 0.2.0, 2026-12-11)
+
+Requested while preparing a real production handoff: the team that deploys a handoff stage runs a fixed set of
+pipelines per release (copy the repository once; then, per region, copy image, set image, set configuration),
+each taking a JSON payload the operator used to write by hand. Decisions:
+
+- **D30 — templates in `component.json`, engine generic.** The payload field names are organisation-specific, so
+  they live only in each member's `handoff.tasks` as templates over a closed placeholder set plus `{var.<name>}`
+  variables (shared, and per target). The engine renders and validates; it knows no field name. The destination
+  tag is a declared rule — `source-tag` (sha-tagged images keep their tag across stages), `git-tag` (the tag on
+  the commit) or `next-version` (hand-rolled versions: a suggestion the skill confirms) — always overridable with
+  `--destination-tag`. Source registry, repository, tag and digest are never configured: they come from the live
+  read of the upstream stage.
+- **D31 — one plain array per component.** The operator asked for a single file per component holding the
+  steps in run order, with no wrapper object (first built as one file per step under `tasks/`, then replaced).
+  The labels (`name`, `target`) live in the manifest's `tasks.steps[]`, parallel to the array. The file is
+  hashed and never rewritten, like the settings copies.
+- **D32 — the stage declaration comes from the current `component.json`.** The release is the image the upstream
+  stage runs; `component.json` is release configuration, not promoted code, and the file at an older promoted
+  commit may predate the declaration (it did, in the first real use). Settings-file bytes are still read at the
+  promoted commit. Additionally, an upstream stage with tag convention `none` (a mutable `latest` tag) no longer
+  blocks: the image is recorded as `unproven` with warnings, and the commit is the operator's confirmed statement.
+- **D33 — configuration is written by `deployment-status`, offered by `promote`.** `promote` keeps its rule never
+  to edit `component.json`; the guided setup (`configure-handoff-tasks.md`) is a `deployment-status` workflow,
+  like `init-component`. Its source of truth is the receiving team's real example payloads.
+
+Evidence: 571 offline tests (`test/handoff-tasks.test.mjs` covers every rule, the validation cases, tampering,
+strays and pre-0.2.0 manifests). First real use: a 13-component workspace with two production regions — every
+package complete, the rendered steps matching the receiving team's example payloads field by field, and the
+configuration paths, registries, resource groups and web apps of three components checked against their
+repositories and the live environment.
